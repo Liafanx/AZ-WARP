@@ -233,6 +233,29 @@ do
 done
 unset _lib _rel_path
 
+# Обязательные Python-помощники (при обновлении со старой версии добираются сразу)
+for _pyhelper in \
+    "$WARPER_LIB/outbound-parse.py" \
+    "$WARPER_LIB/config-build.py"
+do
+    if [ ! -f "$_pyhelper" ]; then
+        _rel_path="${_pyhelper#"$WARPER_DIR"/}"
+        echo -e "${YELLOW}Отсутствует модуль: $_pyhelper — пытаюсь скачать...${NC}" >&2
+        mkdir -p "$(dirname "$_pyhelper")"
+        if curl -fsSL --retry 4 --retry-delay 3 --connect-timeout 15 \
+            "${REPO_URL}/${_rel_path}?t=$(date +%s)" -o "$_pyhelper.tmp"; then
+            mv -f "$_pyhelper.tmp" "$_pyhelper"
+            chmod 755 "$_pyhelper"
+            echo -e "${GREEN}✓ $_rel_path скачан${NC}" >&2
+        else
+            rm -f "$_pyhelper.tmp"
+            echo -e "${RED}Не удалось скачать ${REPO_URL}/${_rel_path}${NC}" >&2
+            [ "${1:-}" = "update" ] || exit 1
+        fi
+    fi
+done
+unset _pyhelper _rel_path
+
 # Опциональные модули
 _opt_module="$WARPER_MENUS/web-menu.sh"
 if [ ! -f "$_opt_module" ]; then
