@@ -114,6 +114,12 @@ rebuild_config() {
     load_slave_config
     load_wg_config
 
+    if [ -f "${CONFIG_BUILDER:-}" ] && command -v python3 >/dev/null 2>&1 &&        declare -F build_singbox_config_unified >/dev/null 2>&1; then
+        build_singbox_config_unified || return 1
+        echo -e "${GREEN}Конфигурация sing-box ($(outbound_mode_label)) успешно обновлена.${NC}"
+        return 0
+    fi
+
     case "$CURRENT_OUTBOUND_MODE" in
         warp)  rebuild_config_warp "$template" ;;
         slave) rebuild_config_slave ;;
@@ -217,9 +223,13 @@ dns_transport_mismatch() {
 _reapply_dns_transport() {
     local tmp
     [ -f "$SINGBOX_CONF" ] || return 0
-    tmp=$(mktemp)
-    cp -a "$SINGBOX_CONF" "$tmp"
-    install_singbox_config "$tmp" || return 1
+    if declare -F exits_has_enabled >/dev/null 2>&1 && exits_has_enabled &&        [ -f "${CONFIG_BUILDER:-}" ]; then
+        build_singbox_config_unified || return 1
+    else
+        tmp=$(mktemp)
+        cp -a "$SINGBOX_CONF" "$tmp"
+        install_singbox_config "$tmp" || return 1
+    fi
     systemctl is-active --quiet sing-box || return 0
     if ! restart_singbox_full >/dev/null 2>&1; then
         cp -a "${SINGBOX_CONF}.bak" "$SINGBOX_CONF"
@@ -324,8 +334,8 @@ get_mtu() {
     if [ -f "$SINGBOX_CONF" ] && command -v jq >/dev/null 2>&1; then
         local mtu=""
 
-        # Сначала пробуем endpoints (WARP, WG)
-        mtu=$(jq -r '.endpoints[0].mtu // empty' "$SINGBOX_CONF" 2>/dev/null)
+        # Сначала пробуем default-endpoint (warp / wg / proxy), не трогая доп. выходы
+        mtu=$(jq -r '[.endpoints[]? | select(.tag == "warp" or .tag == "wg" or .tag == "proxy") | .mtu // empty][0] // empty' "$SINGBOX_CONF" 2>/dev/null)
 
         # Если нет endpoints - пробуем tun inbound (Slave)
         if [ -z "$mtu" ] || [ "$mtu" = "null" ]; then
@@ -373,13 +383,12 @@ set_mtu() {
         return 0
     fi
 
-    # Определяем где менять MTU - в endpoints или в tun-inbound
-    local has_endpoints
-    has_endpoints=$(jq 'has("endpoints") and (.endpoints | length > 0)' "$SINGBOX_CONF" 2>/dev/null)
+    # Определяем где менять MTU - в default-endpoint (warp/wg/proxy) или в tun-inbound
+    local has_default_ep
+    has_default_ep=$(jq '[.endpoints[]? | select(.tag == "warp" or .tag == "wg" or .tag == "proxy")] | length > 0' "$SINGBOX_CONF" 2>/dev/null)
 
-    if [ "$has_endpoints" = "true" ]; then
-        # WARP / WG режим - меняем endpoints[0].mtu
-        if ! jq --argjson mtu "$new_mtu" '.endpoints[0].mtu = $mtu' "$SINGBOX_CONF" > "$tmp"; then
+    if [ "$has_default_ep" = "true" ]; then
+        if ! jq --argjson mtu "$new_mtu"             '.endpoints |= map(if (.tag == "warp" or .tag == "wg" or .tag == "proxy") then .mtu = $mtu else . end)'             "$SINGBOX_CONF" > "$tmp"; then
             rm -f "$backup" "$tmp"
             echo -e "${RED}Ошибка изменения MTU в endpoints${NC}"
             return 1

@@ -19,6 +19,7 @@ update_incomplete() {
     ver=$(get_singbox_version) || return 0
     [ "$(printf '%s\n%s\n' "$SB_VERSION" "$ver" | sort -V | head -n1)" = "$SB_VERSION" ] || return 0
     [ -f "$WARPER_DIR/lib/outbound-parse.py" ] || return 0
+    [ -f "$WARPER_DIR/lib/config-build.py" ] || return 0
     [ -f "$WARPER_DIR/py/warper_api/web.py" ] || return 0
     [ -f /etc/systemd/system/warper-resync.timer ] || return 0
     return 1
@@ -186,13 +187,16 @@ update_warper() {
 
     # Модули lib/ (cli добавлен в 1.3.3)
     mkdir -p "$tmpdir/lib"
-    for _libfile in utils config domains domains-resolve singbox outbound kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
+    for _libfile in utils config domains domains-resolve singbox outbound exits kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
         download_file_safe "$REPO_URL/lib/${_libfile}.sh" \
             "$tmpdir/lib/${_libfile}.sh" "lib/${_libfile}.sh" || \
             { rm -rf "$tmpdir" "$backupdir"; return 1; }
     done
     download_file_safe "$REPO_URL/lib/outbound-parse.py" \
         "$tmpdir/lib/outbound-parse.py" "lib/outbound-parse.py" || \
+        { rm -rf "$tmpdir" "$backupdir"; return 1; }
+    download_file_safe "$REPO_URL/lib/config-build.py" \
+        "$tmpdir/lib/config-build.py" "lib/config-build.py" || \
         { rm -rf "$tmpdir" "$backupdir"; return 1; }
 
     # Python API (добавлено в 1.4.0)
@@ -224,11 +228,14 @@ update_warper() {
         syntax_check_bash_file "$_libfile" "$(basename "$_libfile")" || \
             { rm -rf "$tmpdir" "$backupdir"; return 1; }
     done
-    if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' \
-         "$tmpdir/lib/outbound-parse.py" 2>/dev/null; then
-        echo -e "${RED}Синтаксическая ошибка в outbound-parse.py, обновление отменено.${NC}"
-        rm -rf "$tmpdir" "$backupdir"; return 1
-    fi
+    local _pycheck
+    for _pycheck in outbound-parse.py config-build.py; do
+        if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' \
+             "$tmpdir/lib/$_pycheck" 2>/dev/null; then
+            echo -e "${RED}Синтаксическая ошибка в ${_pycheck}, обновление отменено.${NC}"
+            rm -rf "$tmpdir" "$backupdir"; return 1
+        fi
+    done
 
     # ===== Проверка шаблонов =====
     validate_template_marker "$tmpdir/config.json.template" \
@@ -341,6 +348,10 @@ update_warper() {
     done
     install -m 755 "$tmpdir/lib/outbound-parse.py" "$WARPER_DIR/lib/outbound-parse.py" || {
         echo -e "${RED}Ошибка установки outbound-parse.py, откат.${NC}"
+        rollback_warper_update "$backupdir"; rm -rf "$tmpdir" "$backupdir"; return 1
+    }
+    install -m 755 "$tmpdir/lib/config-build.py" "$WARPER_DIR/lib/config-build.py" || {
+        echo -e "${RED}Ошибка установки config-build.py, откат.${NC}"
         rollback_warper_update "$backupdir"; rm -rf "$tmpdir" "$backupdir"; return 1
     }
     # Python API

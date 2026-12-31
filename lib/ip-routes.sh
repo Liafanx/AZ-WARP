@@ -14,6 +14,10 @@
 # Проверка — те же правила, что в validate_cidr, но одним awk: цикл с
 # вызовом функции на каждую строку заметно тормозил меню на сотнях CIDR.
 extract_ip_ranges() {
+    if [ $# -eq 0 ] && [ -f "${CONFIG_BUILDER:-}" ] && command -v python3 >/dev/null 2>&1 &&        declare -F exits_has_enabled >/dev/null 2>&1 && exits_has_enabled; then
+        python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" ip-ranges --subnet "$SUBNET"
+        return $?
+    fi
     local file="${1:-$IP_RANGES_FILE}"
     [ -f "$file" ] || return 0
     awk '
@@ -339,6 +343,12 @@ remove_from_az_tables() {
 #   del_tmp = applied - desired (удалить из ядра как WARPER-owned)
 # Также синхронизирует ipset antizapret-forward и экспорт в AntiZapret.
 sync_ip_ranges() {
+    # Если правила доп. выходов изменились — пересобираем и перезапускаем
+    # sing-box ДО применения маршрутов к singbox-tun (рестарт пересоздаёт tun).
+    if declare -F exits_sync_runtime >/dev/null 2>&1; then
+        exits_sync_runtime --no-ip-resync || true
+    fi
+
     if ! ip link show singbox-tun >/dev/null 2>&1; then
         echo -e "${RED}Интерфейс singbox-tun не найден. Sing-box запущен?${NC}"
         return 1

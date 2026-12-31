@@ -34,6 +34,10 @@ WG_MODE_FILE="$WARPER_DIR/wg_mode.conf"
 OUTBOUND_JSON="$WARPER_DIR/outbound.json"
 OVPN_AUTH_JSON="$WARPER_DIR/ovpn-auth.json"
 PROXY_TEMPLATE="$WARPER_DIR/config-proxy.json.template"
+EXITS_FILE="$WARPER_DIR/exits.json"
+EXITS_DIR="$WARPER_DIR/exits"
+RULES_DIR="/var/lib/sing-box/rules"
+CONFIG_BUILDER="$WARPER_DIR/lib/config-build.py"
 IP_RANGES_FILE="$WARPER_DIR/ip-ranges.txt"
 AZ_WARPER_INCLUDE_IPS="/root/antizapret/config/warper-include-ips.txt"
 WEB_DIR="$WARPER_DIR/web"
@@ -125,6 +129,7 @@ _needs_lock() {
         config)   [ "${2:-}" = "set" ] ;;
         resolve)  [[ "${2:-}" =~ ^(on|off|enable|disable)$ ]] ;;
         iproutes) [ "${2:-}" = "clear" ] ;;
+        exit)     [[ "${2:-}" =~ ^(add|update|remove|rm|enable|disable|move|bind-list|unbind-list|bind-catalog|unbind-catalog|add-domain|remove-domain|add-ip|remove-ip)$ ]] ;;
         *) return 1 ;;
     esac
 }
@@ -154,9 +159,11 @@ if [ ! -d "$WARPER_LIB" ] || [ ! -f "$WARPER_LIB/utils.sh" ]; then
         return 1
     }
 
-    for _libfile in utils config domains domains-resolve singbox outbound kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
+    for _libfile in utils config domains domains-resolve singbox outbound exits kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
         _fetch_module "$REPO_URL/lib/${_libfile}.sh" "$WARPER_LIB/${_libfile}.sh" "lib/${_libfile}.sh" || exit 1
     done
+    _fetch_module "$REPO_URL/lib/config-build.py" "$WARPER_LIB/config-build.py" "lib/config-build.py" || exit 1
+    chmod 755 "$WARPER_LIB/config-build.py" 2>/dev/null || true
 
     for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
         _fetch_module "$REPO_URL/menus/${_menufile}.sh" "$WARPER_MENUS/${_menufile}.sh" "menus/${_menufile}.sh" || exit 1
@@ -175,6 +182,7 @@ for _lib in \
     "$WARPER_LIB/domains-resolve.sh" \
     "$WARPER_LIB/singbox.sh" \
     "$WARPER_LIB/outbound.sh" \
+    "$WARPER_LIB/exits.sh" \
     "$WARPER_LIB/kresd.sh" \
     "$WARPER_LIB/warp-keys.sh" \
     "$WARPER_LIB/wg.sh" \
@@ -308,11 +316,15 @@ case "${1:-}" in
         rebuild_master_file
         if is_warper_active; then
             patch_kresd "${2:-}" || exit 1
+            exits_sync_runtime || exit 1
             [ "${KRESD_RESTART_SKIPPED:-0}" = 1 ] \
                 && echo "Список доменов не изменился, kresd не перезапускался (--force — перезапустить)"
             exit 0
         else
             sync_domains
+            if [ -f "$SINGBOX_CONF" ] && ! exits_rules_in_sync; then
+                build_singbox_config_unified >/dev/null 2>&1 || true
+            fi
             echo -e "${GREEN}Домены синхронизированы.${NC}"
         fi
         exit 0

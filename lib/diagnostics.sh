@@ -279,6 +279,14 @@ status_cmd() {
     echo "WARP rules from up.sh: $warp_rules_stat"
     echo "outbound mode: $CURRENT_OUTBOUND_MODE"
     echo "outbound: $(outbound_mode_label)"
+    if declare -F exits_count >/dev/null 2>&1; then
+        local _ex_total _ex_en
+        _ex_total=$(exits_count)
+        if [ "$_ex_total" -gt 0 ]; then
+            _ex_en=$(exits_enabled_count)
+            echo "extra exits: $_ex_total (enabled: $_ex_en)"
+        fi
+    fi
 
     if [ "$CURRENT_OUTBOUND_MODE" = "slave" ]; then
         echo "slave server: $SLAVE_SERVER:$SLAVE_PORT"
@@ -423,6 +431,10 @@ doctor() {
             ;;
         *) echo -e " ${CYAN}!${NC} Режим: $(outbound_mode_label)" ;;
     esac
+
+    if declare -F exits_doctor_checks >/dev/null 2>&1; then
+        exits_doctor_checks || failed=1
+    fi
 
     check_item "AntiZapret установлен" "[ -x /root/antizapret/doall.sh ]"
     check_item "Файл конфигурации warper существует" "[ -f '$CONF_FILE' ]"

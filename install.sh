@@ -1241,11 +1241,13 @@ download_file "$REPO_URL/templates/config-proxy.json.template" "$WARPER_DIR/conf
 # Скачиваем модули lib/
 echo -e " - ${CYAN}Скачивание модулей lib/...${NC}"
 mkdir -p "$WARPER_DIR/lib"
-for _libfile in utils config domains domains-resolve singbox outbound kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
+for _libfile in utils config domains domains-resolve singbox outbound exits kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
     download_file "$REPO_URL/lib/${_libfile}.sh" "$WARPER_DIR/lib/${_libfile}.sh" "lib/${_libfile}.sh" || exit 1
 done
 download_file "$REPO_URL/lib/outbound-parse.py" "$WARPER_DIR/lib/outbound-parse.py" "lib/outbound-parse.py" || exit 1
 chmod 755 "$WARPER_DIR/lib/outbound-parse.py"
+download_file "$REPO_URL/lib/config-build.py" "$WARPER_DIR/lib/config-build.py" "lib/config-build.py" || exit 1
+chmod 755 "$WARPER_DIR/lib/config-build.py"
 
 # Скачиваем Python API
 echo -e " - ${CYAN}Скачивание Python API...${NC}"

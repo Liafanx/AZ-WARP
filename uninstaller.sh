@@ -351,6 +351,8 @@ if [ "$KEEP_DOMAINS" = true ]; then
         -not -name 'wg_mode.conf' \
         -not -name 'outbound.json' \
         -not -name 'ovpn-auth.json' \
+        -not -name 'exits.json' \
+        -not -path '*/exits/*' \
         -not -name 'traffic.json' \
         -not -name 'catalog.json' \
         -not -name 'catalog-cache.json' \

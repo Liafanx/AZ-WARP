@@ -681,6 +681,7 @@ cli_status_json() {
         --arg wg_conf_file "$WG_CONF_FILE" \
         --arg outbound_label "$(outbound_mode_label)" \
         --argjson outbound "$(outbound_summary_json)" \
+        --argjson exits "$(exits_summary_json)" \
         --argjson singbox_running "$sb_run" \
         --argjson singbox_enabled "$sb_en" \
         --arg log_level "$log_level" \
@@ -724,6 +725,7 @@ cli_status_json() {
             },
             outbound_label: $outbound_label,
             outbound: $outbound,
+            exits: $exits,
             singbox: {
                 running: $singbox_running,
                 enabled: $singbox_enabled,
@@ -1721,6 +1723,10 @@ cli_resync() {
         fixed=1
     fi
 
+    if declare -F exits_rules_in_sync >/dev/null 2>&1 && ! exits_rules_in_sync; then
+        exits_sync_runtime --no-ip-resync >/dev/null 2>&1 && fixed=1
+    fi
+
     # Маршруты и ipset: up.sh пересоздаёт antizapret-forward с нуля
     local table routes
     for table in $AZ_WARP_TABLES; do
@@ -1989,6 +1995,9 @@ cli_list_update() {
     update_list_blocks
     if is_warper_active; then
         patch_kresd >/dev/null 2>&1 || true
+        if declare -F exits_sync_runtime >/dev/null 2>&1; then
+            exits_sync_runtime >/dev/null 2>&1 || true
+        fi
     else
         sync_domains
     fi
