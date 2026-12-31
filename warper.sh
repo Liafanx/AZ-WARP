@@ -129,7 +129,15 @@ _needs_lock() {
         config)   [ "${2:-}" = "set" ] ;;
         resolve)  [[ "${2:-}" =~ ^(on|off|enable|disable)$ ]] ;;
         iproutes) [ "${2:-}" = "clear" ] ;;
-        exit)     [[ "${2:-}" =~ ^(add|update|remove|rm|enable|disable|move|bind-list|unbind-list|bind-catalog|unbind-catalog|add-domain|remove-domain|add-ip|remove-ip)$ ]] ;;
+        exit)
+            case "${2:-}" in
+                add|update|remove|rm|enable|disable|move|bind-list|unbind-list|bind-catalog|unbind-catalog)
+                    return 0 ;;
+                domains|ips)
+                    [[ "${4:-}" =~ ^(add|remove|rm|save|edit)$ ]] ;;
+                *) return 1 ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
 }
@@ -165,7 +173,7 @@ if [ ! -d "$WARPER_LIB" ] || [ ! -f "$WARPER_LIB/utils.sh" ]; then
     _fetch_module "$REPO_URL/lib/config-build.py" "$WARPER_LIB/config-build.py" "lib/config-build.py" || exit 1
     chmod 755 "$WARPER_LIB/config-build.py" 2>/dev/null || true
 
-    for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
+    for _menufile in main settings singbox-menu ip-menu catalog-menu exits-menu web-menu; do
         _fetch_module "$REPO_URL/menus/${_menufile}.sh" "$WARPER_MENUS/${_menufile}.sh" "menus/${_menufile}.sh" || exit 1
     done
 
@@ -196,6 +204,7 @@ for _lib in \
     "$WARPER_MENUS/singbox-menu.sh" \
     "$WARPER_MENUS/ip-menu.sh" \
     "$WARPER_MENUS/catalog-menu.sh" \
+    "$WARPER_MENUS/exits-menu.sh" \
     "$WARPER_MENUS/main.sh"
 do
     if [ ! -f "$_lib" ]; then
@@ -329,22 +338,56 @@ case "${1:-}" in
         fi
         exit 0
         ;;
-    add)      [ -n "${2:-}" ] || { echo "Использование: warper add DOMAIN"; exit 1; }
-              cli_add_domain "$2"; exit $? ;;
-    remove)   [ -n "${2:-}" ] || { echo "Использование: warper remove DOMAIN"; exit 1; }
-              cli_remove_domain "$2"; exit $? ;;
-    enable)   [ -n "${2:-}" ] || { echo "Использование: warper enable gemini|chatgpt"; exit 1; }
-              cli_enable_list "$2"; exit $? ;;
-    disable)  [ -n "${2:-}" ] || { echo "Использование: warper disable gemini|chatgpt"; exit 1; }
-              cli_disable_list "$2"; exit $? ;;
-    ipadd)    [ -n "${2:-}" ] || { echo "Использование: warper ipadd A.B.C.D/M"; exit 1; }
-              add_ip_range "$2"
-              if is_warper_active; then sync_ip_ranges; fi
-              exit $? ;;
-    ipremove) [ -n "${2:-}" ] || { echo "Использование: warper ipremove A.B.C.D/M"; exit 1; }
-              remove_ip_range "$2"
-              if is_warper_active; then sync_ip_ranges; fi
-              exit $? ;;
+    add)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper add DOMAIN [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit domains "$_EXIT_ARG_ID" add "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_add_domain "$_EXIT_ARG_VAL"; exit $? ;;
+    remove)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper remove DOMAIN [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit domains "$_EXIT_ARG_ID" remove "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_remove_domain "$_EXIT_ARG_VAL"; exit $? ;;
+    enable)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper enable gemini|chatgpt [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit bind-list "$_EXIT_ARG_ID" "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_enable_list "$_EXIT_ARG_VAL"; exit $? ;;
+    disable)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper disable gemini|chatgpt [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit unbind-list "$_EXIT_ARG_ID" "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_disable_list "$_EXIT_ARG_VAL"; exit $? ;;
+    ipadd)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper ipadd A.B.C.D/M [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit ips "$_EXIT_ARG_ID" add "$_EXIT_ARG_VAL"; exit $?
+        fi
+        add_ip_range "$_EXIT_ARG_VAL" || exit $?
+        if is_warper_active; then sync_ip_ranges; fi
+        exit $? ;;
+    ipremove)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper ipremove A.B.C.D/M [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit ips "$_EXIT_ARG_ID" remove "$_EXIT_ARG_VAL"; exit $?
+        fi
+        remove_ip_range "$_EXIT_ARG_VAL" || exit $?
+        if is_warper_active; then sync_ip_ranges; fi
+        exit $? ;;
+    exit)
+        shift
+        cli_exit "$@"
+        exit $? ;;
     ipsync)   sync_ip_ranges; exit $? ;;
     iplist)   extract_ip_ranges; exit 0 ;;
     iproutes)

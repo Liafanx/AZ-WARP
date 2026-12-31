@@ -8,12 +8,16 @@
 from __future__ import annotations
 
 import base64
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -546,6 +550,320 @@ echo "BASH_INTEGRATION_OK"
             self.fail(f"Bash integration test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
         self.assertIn("BASH_INTEGRATION_OK", res.stdout)
         singbox_check(sb_conf)
+
+    # ===== 7. Stage 2 CLI full lifecycle & --exit flag & lock rules =====
+
+    def test_stage2_cli_full_lifecycle(self) -> None:
+        vless_link = f"vless://{TEST_UUID}@203.0.113.10:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk={TEST_PBK}&sid=a1b2#NL-Primary"
+        vless_link2 = f"vless://{TEST_UUID}@203.0.113.11:8443?security=reality&sni=www.microsoft.com&fp=chrome&pbk={TEST_PBK}&sid=c3d4#DE-New"
+        wg_file = make_dummy_wg(self.tmp / "wg-eu.conf", mtu=1380)
+        ovpn_file = make_dummy_ovpn(self.tmp / "proton-cli.ovpn")
+        warp_file = make_dummy_warp(self.tmp / "warp-cli.conf")
+        sb_conf = self.tmp / "cli-sing-box.json"
+        active_file = self.tmp / "cli-warper-domains.txt"
+
+        script = f"""
+set -uo pipefail
+WARPER_DIR="{self.warper_dir}"
+DOWNLOAD_DIR="$WARPER_DIR/download"
+WGCF_DIR="$WARPER_DIR/wgcf"
+MASTER_FILE="$WARPER_DIR/domains.txt"
+ACTIVE_FILE="{active_file}"
+IP_RANGES_FILE="$WARPER_DIR/ip-ranges.txt"
+SINGBOX_CONF="{sb_conf}"
+CONF_FILE="$WARPER_DIR/warper.conf"
+SLAVE_MODE_FILE="$WARPER_DIR/slave_mode.conf"
+WG_MODE_FILE="$WARPER_DIR/wg_mode.conf"
+OUTBOUND_JSON="$WARPER_DIR/outbound.json"
+OVPN_AUTH_JSON="$WARPER_DIR/ovpn-auth.json"
+EXITS_FILE="$WARPER_DIR/exits.json"
+EXITS_DIR="$WARPER_DIR/exits"
+RULES_DIR="{self.rules_dir}"
+OUTBOUND_PARSER="{OUTBOUND_PARSE}"
+CONFIG_BUILDER="{CONFIG_BUILD}"
+SUBNET="10.224.0.0/16"
+TUN_IP="10.224.0.1/16"
+DNS_TRANSPORT="tcp"
+CURRENT_OUTBOUND_MODE="vless"
+IP_ROUTE_MODE="antizapret"
+IP_EXPORT_TO_ANTIZAPRET="n"
+FULLVPN_WARP_RESOLVE="n"
+WARP_KEY_SOURCE="local"
+RED=''; GREEN=''; YELLOW=''; CYAN=''; NC=''
+
+source "{REPO_ROOT}/lib/utils.sh"
+source "{REPO_ROOT}/lib/config.sh"
+source "{REPO_ROOT}/lib/domains.sh"
+source "{REPO_ROOT}/lib/singbox.sh"
+source "{REPO_ROOT}/lib/outbound.sh"
+source "{REPO_ROOT}/lib/exits.sh"
+source "{REPO_ROOT}/lib/ip-routes.sh"
+source "{REPO_ROOT}/lib/catalog.sh"
+source "{REPO_ROOT}/lib/cli.sh"
+source "{REPO_ROOT}/menus/exits-menu.sh"
+
+systemctl() {{ return 1; }}
+is_warper_active() {{ return 1; }}
+
+printf 'OUTBOUND_MODE=vless\\nSLAVE_SERVER=\\nSLAVE_PORT=8444\\nSLAVE_PASSWORD=\\n' > "$SLAVE_MODE_FILE"
+_set_outbound vless '{vless_link}' || exit 1
+build_singbox_config_unified || exit 1
+
+# Empty list
+[ "$(cli_exit list --json | jq 'length')" = "0" ] || exit 1
+output_has "Дополнительных выходов нет" cli_exit list || exit 1
+
+# Add VLESS, Shadowsocks (host port pass format), WG, OpenVPN, WARP (--disabled)
+out_v=$(cli_exit add s1 vless '{vless_link}' --name "Slave One" --json) || exit 1
+[ "$(jq -r '.id' <<< "$out_v")" = "s1" ] || exit 1
+[ "$(jq -r '.position' <<< "$out_v")" = "1" ] || exit 1
+
+out_ss=$(cli_exit add s2 slave 203.0.113.25 8444 '{TEST_SS_PASS}' --json) || exit 1
+[ "$(jq -r '.protocol' <<< "$out_ss")" = "ss" ] || exit 1
+[ "$(jq -r '.port' <<< "$out_ss")" = "8444" ] || exit 1
+
+cli_exit add wg1 wg '{wg_file}' --dns 10.2.0.1 --dns-transport udp --mtu 1360 >/dev/null || exit 1
+cli_exit add ov1 openvpn '{ovpn_file}' --user myuser --pass mypass >/dev/null || exit 1
+cli_exit add wp1 warp '{warp_file}' --disabled >/dev/null || exit 1
+
+[ "$(cli_exit list --json | jq 'length')" = "5" ] || exit 1
+
+# Show --json and human output (no secrets!)
+show_j=$(cli_exit show ov1 --json) || exit 1
+[ "$(jq -r '.position' <<< "$show_j")" = "4" ] || exit 1
+[ "$(jq -r '.total_exits' <<< "$show_j")" = "5" ] || exit 1
+grep -q "mypass" <<< "$show_j" && {{ echo "SECRET LEAKED!" >&2; exit 1; }}
+output_has "Slave One" cli_exit show s1 || exit 1
+
+# Domains: add, list, save, invalid save rejected, remove
+cli_exit domains s1 add example.com >/dev/null || exit 1
+cli_exit domains s1 add example.com --json | jq -e '.changed == false' >/dev/null || exit 1
+[ "$(cli_exit domains s1 list)" = "example.com" ] || exit 1
+
+printf '# my comment\\nalpha.example.org\\nbeta.example.org\\n' | cli_exit domains s1 save --json | jq -e '.custom_domains_count == 2' >/dev/null || exit 1
+output_has '# my comment' cli_exit domains s1 raw || exit 1
+if printf 'valid.com\\nnot a domain!\\n' | cli_exit domains s1 save >/dev/null 2>&1; then
+    echo "ERROR: invalid domain save should have failed" >&2
+    exit 1
+fi
+# Previous valid file must still be intact after failed save
+[ "$(cli_exit domains s1 list | wc -l)" = "2" ] || exit 1
+
+# Bind list & catalog -> list --all includes them, list (default) shows custom only
+cli_exit bind-list s1 chatgpt >/dev/null || exit 1
+cli_exit bind-catalog s1 customcat >/dev/null || exit 1
+[ "$(cli_exit domains s1 list | wc -l)" = "2" ] || exit 1
+all_doms=$(cli_exit domains s1 list --all) || exit 1
+grep -qxF "openai.com" <<< "$all_doms" || exit 1
+grep -qxF "cat-one.example.org" <<< "$all_doms" || exit 1
+
+# IPs: add, save (with bare IP -> /32 and inline comment), invalid rejected, remove
+cli_exit ips s1 add 91.108.4.0/22 >/dev/null || exit 1
+printf '# tg\\n91.108.4.0/22\\n5.255.255.242 #single\\n' | cli_exit ips s1 save --json | jq -e '.ip_ranges_count == 2' >/dev/null || exit 1
+s1_ips=$(cli_exit ips s1 list) || exit 1
+grep -qxF "5.255.255.242/32" <<< "$s1_ips" || exit 1
+if printf '10.224.0.0/16\\n' | cli_exit ips s1 save >/dev/null 2>&1; then
+    echo "ERROR: fake subnet CIDR should be rejected" >&2
+    exit 1
+fi
+
+# Update: name + source replacement must preserve bound lists, catalogs, domains, IPs!
+cli_exit update s1 --name "Renamed S1" --source vless '{vless_link2}' --json | jq -e '.server == "203.0.113.11" and .port == 8443 and .name == "Renamed S1"' >/dev/null || exit 1
+cli_exit show s1 --json | jq -e '.lists == ["chatgpt"] and .catalogs == ["customcat"] and .custom_domains_count == 2 and .ip_ranges_count == 2' >/dev/null || exit 1
+
+# Update L3 exit DNS/MTU and reset them
+cli_exit update wg1 --dns 9.9.9.9 --dns-transport tcp --mtu 1340 --json | jq -e '.dns_server == "9.9.9.9" and .dns_transport == "tcp" and .mtu == 1340' >/dev/null || exit 1
+cli_exit update wg1 --dns-transport "" --mtu "" --json | jq -e '.dns_transport == null and .mtu == null' >/dev/null || exit 1
+
+# Priority move + conflicts
+cli_exit domains wg1 add example.org >/dev/null || exit 1
+cli_exit move wg1 1 --json | jq -e '.order[0] == "wg1"' >/dev/null || exit 1
+cli_exit conflicts --json | jq -e 'any(.[]; .type == "domain_shadowed" and .higher_exit == "wg1" and .lower_exit == "s1")' >/dev/null || exit 1
+output_has "перекрыт" cli_exit conflicts || exit 1
+
+# Enable/disable
+cli_exit enable wp1 --json | jq -e '.enabled == true' >/dev/null || exit 1
+cli_exit disable wp1 --json | jq -e '.enabled == false' >/dev/null || exit 1
+
+# --exit argument parser tests (all forms)
+_parse_exit_target_args "foo.com" "--exit" "s1" && [ "$_EXIT_ARG_VAL" = "foo.com" ] && [ "$_EXIT_ARG_ID" = "s1" ] || exit 1
+_parse_exit_target_args "--exit" "s1" "bar.com" && [ "$_EXIT_ARG_VAL" = "bar.com" ] && [ "$_EXIT_ARG_ID" = "s1" ] || exit 1
+_parse_exit_target_args "--exit=s1" "baz.com" && [ "$_EXIT_ARG_VAL" = "baz.com" ] && [ "$_EXIT_ARG_ID" = "s1" ] || exit 1
+_parse_exit_target_args "only.com" && [ "$_EXIT_ARG_VAL" = "only.com" ] && [ -z "$_EXIT_ARG_ID" ] || exit 1
+
+# Remove with --keep-files vs full remove
+cli_exit remove s2 --keep-files >/dev/null || exit 1
+[ -d "$EXITS_DIR/s2" ] || exit 1
+cli_exit remove wp1 >/dev/null || exit 1
+[ ! -d "$EXITS_DIR/wp1" ] || exit 1
+
+# Help includes multi-outbound docs
+output_has "exit test" cli_help || exit 1
+output_has "exit domains" cli_exit help || exit 1
+
+echo "STAGE2_CLI_OK"
+"""
+        res = run_cmd(["bash", "-c", script])
+        if res.returncode != 0:
+            self.fail(f"Stage 2 CLI test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+        self.assertIn("STAGE2_CLI_OK", res.stdout)
+        singbox_check(sb_conf)
+
+        # Verify _needs_lock rules directly from warper.sh
+        lock_check = run_cmd([
+            "bash", "-c",
+            f"""
+            set -euo pipefail
+            eval "$(sed -n '/^_needs_lock()/,/^}}/p' "{REPO_ROOT}/warper.sh")"
+            _needs_lock exit add s1 vless x
+            _needs_lock exit domains s1 add foo.com
+            _needs_lock exit domains s1 save
+            _needs_lock exit ips s1 remove 1.2.3.4/32
+            ! _needs_lock exit list
+            ! _needs_lock exit show s1
+            ! _needs_lock exit test s1
+            ! _needs_lock exit conflicts
+            ! _needs_lock exit domains s1 list
+            ! _needs_lock exit ips s1 raw
+            echo "LOCK_RULES_OK"
+            """,
+        ])
+        if lock_check.returncode != 0:
+            self.fail(f"_needs_lock check failed:\n{lock_check.stdout}\n{lock_check.stderr}")
+        self.assertIn("LOCK_RULES_OK", lock_check.stdout)
+
+    # ===== 8. Stage 2 end-to-end exit connectivity test (`warper exit test`) =====
+
+    @unittest.skipUnless(HAS_SINGBOX, "sing-box binary required")
+    def test_exit_connectivity_probe_end_to_end(self) -> None:
+        # 1. Start local dummy HTTP server simulating api.ipify.org
+        class IpHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                body = b"203.0.113.77\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        httpd = HTTPServer(("127.0.0.1", 0), IpHandler)
+        http_port = httpd.server_address[1]
+        http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        http_thread.start()
+
+        # 2. Pick a free loopback port for a local isolated sing-box Shadowsocks server
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            ss_port = s.getsockname()[1]
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            dead_port = s.getsockname()[1]
+
+        ss_server_cfg = self.tmp / "ss-server.json"
+        ss_server_cfg.write_text(json.dumps({
+            "log": {"level": "error"},
+            "inbounds": [{
+                "type": "shadowsocks",
+                "tag": "ss-in",
+                "listen": "127.0.0.1",
+                "listen_port": ss_port,
+                "method": "2022-blake3-aes-128-gcm",
+                "password": TEST_SS_PASS,
+            }],
+            "outbounds": [{"type": "direct", "tag": "direct"}],
+        }), encoding="utf-8")
+
+        ss_proc = subprocess.Popen(
+            ["sing-box", "run", "-c", str(ss_server_cfg)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        try:
+            # Wait for local SS server to start listening
+            deadline = time.monotonic() + 4.0
+            ready = False
+            while time.monotonic() < deadline:
+                if ss_proc.poll() is not None:
+                    self.fail("local test sing-box SS server exited prematurely")
+                try:
+                    with socket.create_connection(("127.0.0.1", ss_port), timeout=0.2):
+                        ready = True
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            self.assertTrue(ready, "local test sing-box SS server did not open port")
+
+            # Add live (even while --disabled!) and dead exits
+            ss_live_link = f"ss://2022-blake3-aes-128-gcm:{TEST_SS_PASS}@127.0.0.1:{ss_port}#LocalSS"
+            ss_dead_link = f"ss://2022-blake3-aes-128-gcm:{TEST_SS_PASS}@127.0.0.1:{dead_port}#DeadSS"
+            self._add_exit_parsed("ss_live", self._parse("ss", ss_live_link, "--any-method"), ["--disabled"])
+            self._add_exit_parsed("ss_dead", self._parse("ss", ss_dead_link, "--any-method"))
+
+            # Probe live exit through config-build.py test
+            res_ok = self._cb(
+                "test", "--id", "ss_live",
+                "--url", f"http://127.0.0.1:{http_port}/ip",
+                "--timeout", "8",
+                expect_ok=False,
+            )
+            self.assertEqual(res_ok.returncode, 0, f"expected ok probe:\n{res_ok.stdout}\n{res_ok.stderr}")
+            data_ok = json.loads(res_ok.stdout)
+            self.assertTrue(data_ok["ok"])
+            self.assertEqual(data_ok["ip"], "203.0.113.77")
+            self.assertEqual(data_ok["http_code"], 200)
+            self.assertIsInstance(data_ok["latency_ms"], int)
+            self.assertIsNone(data_ok["error"])
+
+            # Probe dead exit -> must fail cleanly with JSON error
+            res_bad = self._cb(
+                "test", "--id", "ss_dead",
+                "--url", f"http://127.0.0.1:{http_port}/ip",
+                "--timeout", "3",
+                expect_ok=False,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            data_bad = json.loads(res_bad.stdout)
+            self.assertFalse(data_bad["ok"])
+            self.assertTrue(bool(data_bad["error"]))
+
+            # Also verify bash cli_exit test human output + --json
+            bash_probe = run_cmd(["bash", "-c", f"""
+                set -uo pipefail
+                WARPER_DIR="{self.warper_dir}"
+                EXITS_FILE="$WARPER_DIR/exits.json"
+                EXITS_DIR="$WARPER_DIR/exits"
+                CONFIG_BUILDER="{CONFIG_BUILD}"
+                DNS_TRANSPORT="tcp"
+                SUBNET="10.224.0.0/16"
+                RED=''; GREEN=''; YELLOW=''; CYAN=''; NC=''
+                source "{REPO_ROOT}/lib/utils.sh"
+                source "{REPO_ROOT}/lib/exits.sh"
+                out=$(cli_exit test ss_live --url "http://127.0.0.1:{http_port}/ip" --timeout 8) || exit 1
+                grep -q "203.0.113.77" <<< "$out" || exit 1
+                cli_exit test ss_live --url "http://127.0.0.1:{http_port}/ip" --timeout 8 --json | jq -e '.ok == true and .ip == "203.0.113.77"' >/dev/null || exit 1
+                if cli_exit test ss_dead --url "http://127.0.0.1:{http_port}/ip" --timeout 3 >/dev/null 2>&1; then
+                    exit 1
+                fi
+                echo "BASH_PROBE_OK"
+            """])
+            if bash_probe.returncode != 0:
+                self.fail(f"bash cli_exit test failed:\n{bash_probe.stdout}\n{bash_probe.stderr}")
+            self.assertIn("BASH_PROBE_OK", bash_probe.stdout)
+        finally:
+            ss_proc.terminate()
+            try:
+                ss_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                ss_proc.kill()
+                ss_proc.wait(timeout=2)
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

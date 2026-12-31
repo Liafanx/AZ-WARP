@@ -2062,20 +2062,20 @@ WARPER — маршрутизация доменов и IP-подсетей че
 Без аргументов открывается интерактивное меню.
 
 Домены:
-  add ДОМЕН                    добавить домен
-  remove ДОМЕН                 удалить домен
+  add ДОМЕН [--exit ID]        добавить домен (в default или в выход ID)
+  remove ДОМЕН [--exit ID]     удалить домен
   domains list                 показать пользовательский блок как текст
   domains save                 заменить блок текстом из stdin
   domainslist                  машинный список: домен|источник|включён
-  enable gemini|chatgpt        включить встроенный список
-  disable gemini|chatgpt       выключить встроенный список
+  enable gemini|chatgpt [--exit ID]   включить встроенный список
+  disable gemini|chatgpt [--exit ID]  выключить встроенный список
   listupdate                   обновить встроенные списки из репозитория
   sync [--force]               применить список доменов к DNS (--force — перезапустить kresd)
   patch                        переприменить патч kresd
 
 IP-подсети:
-  ipadd CIDR                   добавить подсеть
-  ipremove CIDR                удалить подсеть
+  ipadd CIDR [--exit ID]       добавить подсеть (в default или в выход ID)
+  ipremove CIDR [--exit ID]    удалить подсеть
   iplist                       подсети из файла
   ipranges list|save           файл ip-ranges.txt как текст (save — из stdin)
   ipsync                       синхронизировать маршруты
@@ -2110,6 +2110,22 @@ IP-подсети:
   ovpnconfig forget ФАЙЛ       забыть сохранённые логин и пароль
   warpkey list|generate        WARP-ключи
   wgconfig list                доступные WG-конфиги
+
+Дополнительные выходы (multi-outbound):
+  exit list [--json]           список выходов (порядок = приоритет правил)
+  exit show ID [--json]        подробности выхода без секретов
+  exit add ID ПРОТОКОЛ ИСТОЧНИК [ОПЦИИ]  добавить выход (vless/hy2/ss/wg/openvpn/warp)
+  exit update ID [ОПЦИИ]       изменить имя, DNS, MTU или источник выхода
+  exit remove ID [--keep-files]  удалить выход
+  exit enable|disable ID       включить или выключить выход
+  exit move ID ПОЗИЦИЯ         изменить приоритет (1..N)
+  exit domains ID ...          list|raw|add|remove|save|edit доменов выхода
+  exit ips ID ...              list|raw|add|remove|save|edit CIDR выхода
+  exit bind-list|unbind-list ID gemini|chatgpt
+  exit bind-catalog|unbind-catalog ID КАТАЛОГ
+  exit conflicts [--json]      проверить пересечения доменов и CIDR
+  exit test ID [--url URL] [--timeout СЕК] [--json]  проверить связность выхода
+  exit help                    подробная справка по выходам
 
 Служба sing-box:
   singbox start|stop|restart   управление службой

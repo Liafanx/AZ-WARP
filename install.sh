@@ -1262,7 +1262,7 @@ download_file "$REPO_URL/py/setup.py" "$WARPER_DIR/py/setup.py" "py/setup.py" ||
 # Скачиваем модули menus/
 echo -e " - ${CYAN}Скачивание модулей menus/...${NC}"
 mkdir -p "$WARPER_DIR/menus"
-for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
+for _menufile in main settings singbox-menu ip-menu catalog-menu exits-menu web-menu; do
     download_file "$REPO_URL/menus/${_menufile}.sh" "$WARPER_DIR/menus/${_menufile}.sh" "menus/${_menufile}.sh" || exit 1
 done
 

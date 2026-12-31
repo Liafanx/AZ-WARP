@@ -20,8 +20,12 @@ import ipaddress
 import json
 import os
 import re
+import shutil
+import socket
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -370,13 +374,21 @@ def protocol_label(entry: dict[str, Any]) -> str:
     return labels.get(proto, proto or "?")
 
 
-def summarize_exit(warper_dir: Path, entry: dict[str, Any], exclude_subnet: str | None = None) -> dict[str, Any]:
+def summarize_exit(
+    warper_dir: Path,
+    entry: dict[str, Any],
+    exclude_subnet: str | None = None,
+    position: int | None = None,
+) -> dict[str, Any]:
     obj = entry.get("object") or {}
+    eid = entry["id"]
+    edir = exit_dir(warper_dir, eid)
+    custom_domains = read_domains_file(edir / "domains.txt")
     domains = collect_exit_domains(warper_dir, entry)
     ips = collect_exit_ips(warper_dir, entry, exclude_subnet=exclude_subnet)
-    return {
-        "id": entry["id"],
-        "name": entry.get("name") or entry["id"],
+    out: dict[str, Any] = {
+        "id": eid,
+        "name": entry.get("name") or eid,
         "enabled": bool(entry.get("enabled", True)),
         "protocol": entry.get("protocol"),
         "protocol_label": protocol_label(entry),
@@ -390,9 +402,15 @@ def summarize_exit(warper_dir: Path, entry: dict[str, Any], exclude_subnet: str 
         "mtu": entry.get("mtu"),
         "lists": list(entry.get("lists") or []),
         "catalogs": list(entry.get("catalogs") or []),
+        "custom_domains_count": len(custom_domains),
         "domains_count": len(domains),
         "ip_ranges_count": len(ips),
+        "domains_file": str(edir / "domains.txt"),
+        "ip_ranges_file": str(edir / "ip-ranges.txt"),
     }
+    if position is not None:
+        out["position"] = position
+    return out
 
 
 # ===== Генерация rule-sets и хэширование =====
@@ -754,7 +772,15 @@ def cmd_domains(args: argparse.Namespace) -> int:
         entry = next((e for e in data["exits"] if e["id"] == eid), None)
         if not entry:
             fail(f"выход '{eid}' не найден")
-        domains = collect_exit_domains(warper_dir, entry)
+        if args.raw:
+            dom_file = exit_dir(warper_dir, eid) / "domains.txt"
+            if dom_file.is_file():
+                sys.stdout.write(dom_file.read_text(encoding="utf-8", errors="replace"))
+            return 0
+        if args.custom_only:
+            domains = read_domains_file(exit_dir(warper_dir, eid) / "domains.txt")
+        else:
+            domains = collect_exit_domains(warper_dir, entry)
     else:
         domains = collect_all_domains(warper_dir, include_default=not args.no_default)
     for d in domains:
@@ -770,6 +796,11 @@ def cmd_ip_ranges(args: argparse.Namespace) -> int:
         entry = next((e for e in data["exits"] if e["id"] == eid), None)
         if not entry:
             fail(f"выход '{eid}' не найден")
+        if args.raw:
+            ip_file = exit_dir(warper_dir, eid) / "ip-ranges.txt"
+            if ip_file.is_file():
+                sys.stdout.write(ip_file.read_text(encoding="utf-8", errors="replace"))
+            return 0
         ips = collect_exit_ips(warper_dir, entry, exclude_subnet=args.subnet)
     else:
         ips = collect_all_ips(warper_dir, include_default=not args.no_default, exclude_subnet=args.subnet)
@@ -789,10 +820,258 @@ def cmd_conflicts(args: argparse.Namespace) -> int:
 def cmd_summary(args: argparse.Namespace) -> int:
     warper_dir = Path(args.warper_dir)
     data = load_exits_data(warper_dir)
-    items = [summarize_exit(warper_dir, e, exclude_subnet=args.subnet) for e in data["exits"]]
+    items = [
+        summarize_exit(warper_dir, e, exclude_subnet=args.subnet, position=i + 1)
+        for i, e in enumerate(data["exits"])
+    ]
     json.dump(items, sys.stdout, ensure_ascii=False, indent=2)
     print()
     return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    warper_dir = Path(args.warper_dir)
+    eid = validate_exit_id(args.id)
+    data = load_exits_data(warper_dir)
+    exits = data["exits"]
+    idx = find_exit_index(exits, eid)
+    entry = exits[idx]
+    info = summarize_exit(warper_dir, entry, exclude_subnet=args.subnet, position=idx + 1)
+    edir = exit_dir(warper_dir, eid)
+    info["total_exits"] = len(exits)
+    info["custom_domains"] = read_domains_file(edir / "domains.txt")
+    info["ip_ranges"] = collect_exit_ips(warper_dir, entry, exclude_subnet=args.subnet)
+    all_conflicts = detect_conflicts(warper_dir, exclude_subnet=args.subnet)
+    info["conflicts"] = [
+        c for c in all_conflicts
+        if c.get("higher_exit") == eid or c.get("lower_exit") == eid
+    ]
+    json.dump(info, sys.stdout, ensure_ascii=False, indent=2)
+    print()
+    return 0
+
+
+def _pick_free_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _wait_tcp_port(host: str, port: int, proc: subprocess.Popen, timeout: float = 4.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False
+        try:
+            with socket.create_connection((host, port), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Проверяет реальную связность выхода через изолированный временный sing-box.
+
+    Использует только mixed-инбаунд на свободном порту 127.0.0.1 (без TUN,
+    без cache.db и без вмешательства в боевые сервисы sing-box / sing-box-slave).
+    """
+    warper_dir = Path(args.warper_dir)
+    eid = validate_exit_id(args.id)
+    data = load_exits_data(warper_dir)
+    exits = data["exits"]
+    idx = find_exit_index(exits, eid)
+    entry = exits[idx]
+
+    url = (args.url or "https://api.ipify.org").strip()
+    if not (url.startswith("http://") or url.startswith("https://")):
+        fail(f"некорректный URL для проверки: {url!r} (ожидается http:// или https://)")
+    timeout = int(args.timeout)
+    if not (1 <= timeout <= 60):
+        fail(f"таймаут должен быть от 1 до 60 сек (получено: {timeout})")
+
+    sb_bin = shutil.which("sing-box")
+    if not sb_bin:
+        fail("бинарник sing-box не найден в PATH")
+    curl_bin = shutil.which("curl")
+    if not curl_bin:
+        fail("утилита curl не найдена в PATH")
+
+    dns_transport = args.dns_transport if args.dns_transport in ("tcp", "udp") else "tcp"
+    kind = entry.get("kind") or ("endpoint" if entry.get("protocol") in ENDPOINT_PROTOCOLS else "outbound")
+    obj = copy.deepcopy(entry["object"])
+    obj["tag"] = "test-exit"
+
+    port = _pick_free_loopback_port()
+
+    dns_servers: list[dict[str, Any]] = []
+    endpoints: list[dict[str, Any]] = []
+    outbounds: list[dict[str, Any]] = []
+    route_rules: list[dict[str, Any]] = []
+
+    if kind == "endpoint":
+        if obj.get("type") == "wireguard":
+            obj["system"] = False
+            obj.pop("name", None)
+        if entry.get("mtu"):
+            obj["mtu"] = validate_mtu(entry["mtu"])
+        endpoints.append(obj)
+        exit_dns_server = entry.get("dns_server") or "1.1.1.1"
+        exit_dns_transport = entry.get("dns_transport") or dns_transport
+        dns_servers.append({
+            "tag": "test-dns",
+            "type": exit_dns_transport,
+            "server": exit_dns_server,
+            "detour": "test-exit",
+        })
+        route_rules.append({"inbound": "test-in", "action": "resolve", "server": "test-dns"})
+        route_rules.append({"inbound": "test-in", "outbound": "test-exit"})
+    else:
+        outbounds.append(obj)
+        route_rules.append({"inbound": "test-in", "outbound": "test-exit"})
+
+    dns_servers.append({"tag": "local", "type": "udp", "server": "8.8.8.8"})
+    outbounds.append({"type": "direct", "tag": "direct"})
+
+    cfg: dict[str, Any] = {
+        "log": {"level": "warn"},
+        "dns": {
+            "servers": dns_servers,
+            "strategy": "ipv4_only",
+        },
+        "inbounds": [
+            {
+                "type": "mixed",
+                "tag": "test-in",
+                "listen": "127.0.0.1",
+                "listen_port": port,
+            }
+        ],
+        "outbounds": outbounds,
+        "route": {
+            "rules": route_rules,
+            "default_domain_resolver": "local",
+            "auto_detect_interface": True,
+            "final": "direct",
+        },
+    }
+    if endpoints:
+        cfg["endpoints"] = endpoints
+
+    result_obj: dict[str, Any] = {
+        "id": eid,
+        "name": entry.get("name") or eid,
+        "protocol": entry.get("protocol"),
+        "protocol_label": protocol_label(entry),
+        "server": entry.get("server"),
+        "port": entry.get("port"),
+        "url": url,
+        "ok": False,
+        "ip": None,
+        "http_code": None,
+        "latency_ms": None,
+        "error": None,
+    }
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="warper-exit-test-"))
+    cfg_path = tmp_dir / "test-config.json"
+    log_path = tmp_dir / "sing-box.log"
+    proc: subprocess.Popen | None = None
+
+    try:
+        atomic_write_json(cfg_path, cfg, mode=0o600)
+        chk = subprocess.run([sb_bin, "check", "-c", str(cfg_path)], capture_output=True, text=True)
+        if chk.returncode != 0:
+            err = (chk.stderr or chk.stdout or "sing-box check failed").strip()
+            result_obj["error"] = err.splitlines()[-1][:300]
+            json.dump(result_obj, sys.stdout, ensure_ascii=False, indent=2)
+            print()
+            return 1
+
+        with open(log_path, "wb") as log_f:
+            proc = subprocess.Popen(
+                [sb_bin, "run", "-c", str(cfg_path)],
+                stdin=subprocess.DEVNULL,
+                stdout=log_f,
+                stderr=log_f,
+            )
+
+        if not _wait_tcp_port("127.0.0.1", port, proc, timeout=4.0):
+            sb_log = ""
+            if log_path.is_file():
+                lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+                if lines:
+                    sb_log = lines[-1][:300]
+            result_obj["error"] = sb_log or "временный sing-box не успел открыться для проверки"
+            json.dump(result_obj, sys.stdout, ensure_ascii=False, indent=2)
+            print()
+            return 1
+
+        conn_timeout = min(timeout, 10)
+        curl_cmd = [
+            curl_bin, "-sS",
+            "--max-time", str(timeout),
+            "--connect-timeout", str(conn_timeout),
+            "--proxy", f"socks5h://127.0.0.1:{port}",
+            "-w", "\n%{http_code}\n%{time_total}",
+            url,
+        ]
+        res = subprocess.run(curl_cmd, capture_output=True, text=True)
+
+        lines = res.stdout.splitlines()
+        http_code: int | None = None
+        latency_ms: int | None = None
+        body = ""
+        if len(lines) >= 2:
+            try:
+                http_code = int(lines[-2].strip())
+            except ValueError:
+                http_code = None
+            try:
+                latency_ms = int(round(float(lines[-1].strip().replace(",", ".")) * 1000))
+            except ValueError:
+                latency_ms = None
+            body = "\n".join(lines[:-2]).strip()
+
+        result_obj["http_code"] = http_code
+        result_obj["latency_ms"] = latency_ms
+
+        if res.returncode == 0 and http_code is not None and 200 <= http_code < 400:
+            result_obj["ok"] = True
+            if body:
+                first_tok = body.splitlines()[0].strip()
+                try:
+                    ipaddress.ip_address(first_tok)
+                    result_obj["ip"] = first_tok
+                except ValueError:
+                    pass
+        else:
+            err_parts: list[str] = []
+            if res.stderr.strip():
+                err_parts.append(res.stderr.strip().splitlines()[-1])
+            elif http_code is not None:
+                err_parts.append(f"HTTP {http_code}")
+            if log_path.is_file():
+                sb_lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+                if sb_lines:
+                    err_parts.append(sb_lines[-1])
+            result_obj["error"] = ("; ".join(err_parts) or "нет ответа через выход")[:400]
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    json.dump(result_obj, sys.stdout, ensure_ascii=False, indent=2)
+    print()
+    return 0 if result_obj["ok"] else 1
 
 
 def cmd_rules_hash(args: argparse.Namespace) -> int:
@@ -905,7 +1184,7 @@ def cmd_manage(args: argparse.Namespace) -> int:
         exits.append(entry)
         ensure_exit_files(warper_dir, eid)
         save_exits_data(warper_dir, data)
-        json.dump(summarize_exit(warper_dir, entry), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, entry, position=len(exits)), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
@@ -946,7 +1225,7 @@ def cmd_manage(args: argparse.Namespace) -> int:
         if args.mtu is not None:
             entry["mtu"] = validate_mtu(args.mtu) if args.mtu != "" else None
         save_exits_data(warper_dir, data)
-        json.dump(summarize_exit(warper_dir, entry), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, entry, position=idx + 1), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
@@ -972,7 +1251,7 @@ def cmd_manage(args: argparse.Namespace) -> int:
         idx = find_exit_index(exits, eid)
         exits[idx]["enabled"] = (action == "enable")
         save_exits_data(warper_dir, data)
-        json.dump(summarize_exit(warper_dir, exits[idx]), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, exits[idx], position=idx + 1), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
@@ -1002,7 +1281,7 @@ def cmd_manage(args: argparse.Namespace) -> int:
             lists = [x for x in lists if x != lname]
         exits[idx]["lists"] = lists
         save_exits_data(warper_dir, data)
-        json.dump(summarize_exit(warper_dir, exits[idx]), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, exits[idx], position=idx + 1), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
@@ -1020,14 +1299,14 @@ def cmd_manage(args: argparse.Namespace) -> int:
             cats = [x for x in cats if x != cname]
         exits[idx]["catalogs"] = cats
         save_exits_data(warper_dir, data)
-        json.dump(summarize_exit(warper_dir, exits[idx]), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, exits[idx], position=idx + 1), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
     if action == "get":
         eid = validate_exit_id(args.id)
         idx = find_exit_index(exits, eid)
-        json.dump(summarize_exit(warper_dir, exits[idx]), sys.stdout, ensure_ascii=False)
+        json.dump(summarize_exit(warper_dir, exits[idx], position=idx + 1), sys.stdout, ensure_ascii=False)
         print()
         return 0
 
@@ -1081,6 +1360,73 @@ def cmd_manage(args: argparse.Namespace) -> int:
             print(json.dumps({"id": eid, "cidr": cidr, "changed": changed}, ensure_ascii=False))
         return 0
 
+    if action == "save-domains":
+        eid = validate_exit_id(args.id)
+        idx = find_exit_index(exits, eid)
+        raw_text = sys.stdin.read() if args.input_file == "-" else Path(args.input_file).read_text(encoding="utf-8", errors="replace")
+        out_lines: list[str] = []
+        seen_doms: set[str] = set()
+        for lineno, raw_line in enumerate(raw_text.splitlines(), start=1):
+            line = raw_line.rstrip("\r")
+            stripped = line.strip()
+            if not stripped:
+                out_lines.append("")
+                continue
+            if stripped.startswith("#"):
+                out_lines.append(line)
+                continue
+            dom = validate_domain(stripped)
+            if not dom:
+                fail(f"некорректный домен в строке {lineno}: {stripped!r}")
+            if dom not in seen_doms:
+                seen_doms.add(dom)
+                out_lines.append(dom)
+        ensure_exit_files(warper_dir, eid)
+        dom_file = exit_dir(warper_dir, eid) / "domains.txt"
+        content = ("\n".join(out_lines) + "\n") if out_lines else ""
+        atomic_write_text(dom_file, content, mode=0o644)
+        print(json.dumps({
+            "id": eid,
+            "custom_domains_count": len(seen_doms),
+            "domains_count": len(collect_exit_domains(warper_dir, exits[idx])),
+        }, ensure_ascii=False))
+        return 0
+
+    if action == "save-ips":
+        eid = validate_exit_id(args.id)
+        find_exit_index(exits, eid)
+        raw_text = sys.stdin.read() if args.input_file == "-" else Path(args.input_file).read_text(encoding="utf-8", errors="replace")
+        out_lines = []
+        seen_cidrs: set[str] = set()
+        for lineno, raw_line in enumerate(raw_text.splitlines(), start=1):
+            line = raw_line.rstrip("\r")
+            stripped = line.strip()
+            if not stripped:
+                out_lines.append("")
+                continue
+            if stripped.startswith("#"):
+                out_lines.append(line)
+                continue
+            cidr_part, has_hash, note = stripped.partition("#")
+            cidr_clean = re.sub(r"\s+", "", cidr_part)
+            if "/" not in cidr_clean:
+                cidr_clean = f"{cidr_clean}/32"
+            cidr = validate_cidr(cidr_clean, exclude_subnet=args.subnet)
+            if not cidr:
+                fail(f"некорректный CIDR в строке {lineno}: {stripped!r}")
+            if cidr not in seen_cidrs:
+                seen_cidrs.add(cidr)
+                out_lines.append(f"{cidr} #{note}" if has_hash else cidr)
+        ensure_exit_files(warper_dir, eid)
+        ip_file = exit_dir(warper_dir, eid) / "ip-ranges.txt"
+        content = ("\n".join(out_lines) + "\n") if out_lines else ""
+        atomic_write_text(ip_file, content, mode=0o644)
+        print(json.dumps({
+            "id": eid,
+            "ip_ranges_count": len(seen_cidrs),
+        }, ensure_ascii=False))
+        return 0
+
     fail(f"неизвестное действие manage: {action}")
     return 1
 
@@ -1108,17 +1454,30 @@ def build_parser() -> argparse.ArgumentParser:
     pd = sub.add_parser("domains")
     pd.add_argument("--exit", dest="exit_id", default=None)
     pd.add_argument("--no-default", action="store_true")
+    pd.add_argument("--custom-only", action="store_true")
+    pd.add_argument("--raw", action="store_true")
 
     pi = sub.add_parser("ip-ranges")
     pi.add_argument("--exit", dest="exit_id", default=None)
     pi.add_argument("--subnet", default=None)
     pi.add_argument("--no-default", action="store_true")
+    pi.add_argument("--raw", action="store_true")
 
     pc = sub.add_parser("conflicts")
     pc.add_argument("--subnet", default=None)
 
     ps = sub.add_parser("summary")
     ps.add_argument("--subnet", default=None)
+
+    psh = sub.add_parser("show")
+    psh.add_argument("--id", required=True)
+    psh.add_argument("--subnet", default=None)
+
+    pt = sub.add_parser("test")
+    pt.add_argument("--id", required=True)
+    pt.add_argument("--url", default="https://api.ipify.org")
+    pt.add_argument("--timeout", type=int, default=12)
+    pt.add_argument("--dns-transport", default="tcp")
 
     ph = sub.add_parser("rules-hash")
     ph.add_argument("--rules-dir", default=DEFAULT_RULES_DIR)
@@ -1177,6 +1536,15 @@ def build_parser() -> argparse.ArgumentParser:
         mi.add_argument("--cidr", required=True)
         mi.add_argument("--subnet", default=None)
 
+    msd = msub.add_parser("save-domains")
+    msd.add_argument("--id", required=True)
+    msd.add_argument("--input", dest="input_file", default="-")
+
+    msi = msub.add_parser("save-ips")
+    msi.add_argument("--id", required=True)
+    msi.add_argument("--input", dest="input_file", default="-")
+    msi.add_argument("--subnet", default=None)
+
     return p
 
 
@@ -1193,6 +1561,10 @@ def main(argv: list[str]) -> int:
             return cmd_conflicts(args)
         if args.cmd == "summary":
             return cmd_summary(args)
+        if args.cmd == "show":
+            return cmd_show(args)
+        if args.cmd == "test":
+            return cmd_test(args)
         if args.cmd == "rules-hash":
             return cmd_rules_hash(args)
         if args.cmd == "manage":

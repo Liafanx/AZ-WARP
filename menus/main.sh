@@ -154,6 +154,14 @@ show_main_menu() {
     echo -e " 📡 ${CYAN}Sing-box:${NC}      $SB_RUN | Автозагрузка: $SB_EN"
     echo -e " ⚙️  ${CYAN}Параметры:${NC}    Log: ${CYAN}$LOG_LEVEL${NC} | MTU: ${CYAN}$MTU${NC}"
     echo -e " 🔀 ${CYAN}Режим:${NC}         $MODE_DISPLAY"
+    if declare -F exits_count >/dev/null 2>&1; then
+        local _ex_total _ex_en
+        _ex_total=$(exits_count)
+        if [ "$_ex_total" -gt 0 ]; then
+            _ex_en=$(exits_enabled_count)
+            echo -e " 🧭 ${CYAN}Доп. выходы:${NC}   ${YELLOW}${_ex_total}${NC} (вкл: ${GREEN}${_ex_en}${NC})"
+        fi
+    fi
     echo -e ""
     echo -e " 🌐 ${CYAN}DNS (kresd):${NC}   $KR_STAT"
     echo -e " 📁 ${CYAN}Домены:${NC}        $DOM_STAT"
@@ -230,6 +238,18 @@ show_main_menu() {
     fi
 
     echo -e " ${CYAN}C.${NC} 📚 Каталог доменов"
+    if declare -F exits_count >/dev/null 2>&1; then
+        local _ex_menu_tot _ex_menu_en _ex_sync_icon
+        _ex_menu_tot=$(exits_count)
+        if [ "$_ex_menu_tot" -gt 0 ]; then
+            _ex_menu_en=$(exits_enabled_count)
+            if exits_rules_in_sync; then _ex_sync_icon="${GREEN}✅${NC}"
+            else _ex_sync_icon="${YELLOW}⚠️${NC}"; fi
+            echo -e " ${CYAN}E.${NC} 🔀 Дополнительные выходы ($_ex_sync_icon ${CYAN}всего:${NC}${_ex_menu_tot} ${CYAN}вкл:${NC}${_ex_menu_en})"
+        else
+            echo -e " ${CYAN}E.${NC} 🔀 Дополнительные выходы (multi-outbound)"
+        fi
+    fi
     echo -e " ${CYAN}9.${NC} 🛠️  Настройки (Автопатч, Подсеть, Списки, Loglevel, MTU, Режим и т.д...)"
 
     if [ "$UPDATE_AVAILABLE" = true ]; then
@@ -354,13 +374,16 @@ run_main_menu() {
                 echo -e "\n${YELLOW}Запуск синхронизации...${NC}"
                 rebuild_master_file
                 if is_warper_active; then
-                    if patch_kresd --force; then
+                    if patch_kresd --force && exits_sync_runtime; then
                         echo -e "${GREEN}Готово!${NC}"
                     else
                         echo -e "${RED}Ошибка синхронизации.${NC}"
                     fi
                 else
                     sync_domains
+                    if [ -f "$SINGBOX_CONF" ] && ! exits_rules_in_sync; then
+                        build_singbox_config_unified >/dev/null 2>&1 || true
+                    fi
                     echo -e "${GREEN}Домены синхронизированы. WARPER выключен — патч DNS не применён.${NC}"
                 fi
                 sleep 1
@@ -421,6 +444,7 @@ run_main_menu() {
             # ── IP-подсети ────────────────────────────────────────────────
             i|I) ip_ranges_menu ;;
             c|C) catalog_menu ;;
+            e|E) exits_menu ;;
 
             # ── Doctor ────────────────────────────────────────────────────
             d|D)

@@ -607,6 +607,9 @@ cli_catalog() {
             catalog_add "$name"
             if is_warper_active; then
                 patch_kresd >/dev/null 2>&1 || true
+                if declare -F exits_sync_runtime >/dev/null 2>&1; then
+                    exits_sync_runtime >/dev/null 2>&1 || true
+                fi
             else
                 sync_domains
             fi
@@ -620,6 +623,9 @@ cli_catalog() {
             catalog_remove "$name"
             if is_warper_active; then
                 patch_kresd >/dev/null 2>&1 || true
+                if declare -F exits_sync_runtime >/dev/null 2>&1; then
+                    exits_sync_runtime >/dev/null 2>&1 || true
+                fi
             else
                 sync_domains
             fi

@@ -20,6 +20,7 @@ update_incomplete() {
     [ "$(printf '%s\n%s\n' "$SB_VERSION" "$ver" | sort -V | head -n1)" = "$SB_VERSION" ] || return 0
     [ -f "$WARPER_DIR/lib/outbound-parse.py" ] || return 0
     [ -f "$WARPER_DIR/lib/config-build.py" ] || return 0
+    [ -f "$WARPER_DIR/menus/exits-menu.sh" ] || return 0
     [ -f "$WARPER_DIR/py/warper_api/web.py" ] || return 0
     [ -f /etc/systemd/system/warper-resync.timer ] || return 0
     return 1
@@ -209,9 +210,9 @@ update_warper() {
     download_file_safe "$REPO_URL/py/setup.py" \
         "$tmpdir/py/setup.py" "py/setup.py" || { rm -rf "$tmpdir" "$backupdir"; return 1; }
 
-    # Модули menus/ (web-menu добавлен в 1.3.3)
+    # Модули menus/ (web-menu добавлен в 1.3.3, exits-menu — multi-outbound)
     mkdir -p "$tmpdir/menus"
-    for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
+    for _menufile in main settings singbox-menu ip-menu catalog-menu exits-menu web-menu; do
         download_file_safe "$REPO_URL/menus/${_menufile}.sh" \
             "$tmpdir/menus/${_menufile}.sh" "menus/${_menufile}.sh" || \
             { rm -rf "$tmpdir" "$backupdir"; return 1; }

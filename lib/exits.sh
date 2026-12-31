@@ -90,18 +90,35 @@ exits_domains_mtime_sig() {
 _exits_parse_source() {
     local proto="$1" source="$2"
     shift 2 || true
+    local explicit_user="${1:-}"
     local user="${1:-}" pass="${2:-}"
     local parser="${OUTBOUND_PARSER:-$WARPER_DIR/lib/outbound-parse.py}"
     local -a args=()
 
     case "$proto" in
         vless)
+            source="${source#"${source%%[![:space:]]*}"}"
+            source="${source%"${source##*[![:space:]]}"}"
             args=(vless "$source")
             ;;
         hy2)
+            source="${source#"${source%%[![:space:]]*}"}"
+            source="${source%"${source##*[![:space:]]}"}"
             args=(hy2 "$source")
             ;;
         ss|slave)
+            source="${source#"${source%%[![:space:]]*}"}"
+            source="${source%"${source##*[![:space:]]}"}"
+            if [[ "$source" != ss://* ]] && [ -n "$user" ] && [ -n "$pass" ]; then
+                if ! validate_port_simple "$user"; then
+                    echo "ERROR: некорректный порт Shadowsocks: $user" >&2
+                    return 1
+                fi
+                source=$(python3 -c 'import sys, urllib.parse
+q = urllib.parse.quote(sys.argv[3], safe="")
+print(f"ss://2022-blake3-aes-128-gcm:{q}@{sys.argv[1]}:{sys.argv[2]}")' \
+                    "$source" "$user" "$pass") || return 1
+            fi
             args=(ss "$source" --any-method)
             ;;
         wg)
@@ -148,7 +165,7 @@ _exits_parse_source() {
     local parsed
     parsed=$(python3 "$parser" "${args[@]}") || return 1
 
-    if [ "$proto" = "openvpn" ] && [ -n "${1:-}" ]; then
+    if [ "$proto" = "openvpn" ] && [ -n "$explicit_user" ]; then
         ovpn_save_auth "$source" "$user" "$pass"
     fi
 
@@ -275,7 +292,7 @@ build_singbox_config_unified() {
     esac
 
     local -a compat_flags=()
-    local sb_ve
+    local sb_ver
     sb_ver=$(get_singbox_version 2>/dev/null || true)
     if [ -n "$sb_ver" ] && [ "$(printf '1.14.0\n%s\n' "$sb_ver" | sort -V | head -n1)" = "1.14.0" ]; then
         compat_flags+=(--dns-mode-disabled)
@@ -498,6 +515,14 @@ exits_apply_mutation() {
         return 1
     fi
 
+    # Если операция ничего не изменила (например, дубликат домена/CIDR)
+    # и правила уже синхронизированы — лишняя пересборка/рестарт не нужны.
+    if jq -e '.changed == false' <<< "$out" >/dev/null 2>&1 && exits_rules_in_sync; then
+        rm -rf "$snap"
+        printf '%s\n' "$out"
+        return 0
+    fi
+
     if [ -f "$SINGBOX_CONF" ] || systemctl is-active --quiet sing-box; then
         if ! build_singbox_config_unified; then
             _exits_restore "$snap"
@@ -609,5 +634,991 @@ exits_doctor_checks() {
     done < <(jq -r '.[] | select(.severity == "warning") | .message' <<< "$conflicts" 2>/dev/null || true)
 
     return "$doc_failed"
+}
+
+# ===== CLI-команды `warper exit ...` и `--exit ID` =====
+
+# Разбирает аргументы вида: VALUE [--exit ID] или [--exit ID] VALUE
+# Устанавливает глобальные _EXIT_ARG_VAL и _EXIT_ARG_ID.
+_parse_exit_target_args() {
+    _EXIT_ARG_VAL=""
+    _EXIT_ARG_ID=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --exit)
+                [ $# -ge 2 ] || { echo "ERROR: флаг --exit требует ID выхода" >&2; return 1; }
+                _EXIT_ARG_ID="$2"
+                shift 2
+                ;;
+            --exit=*)
+                _EXIT_ARG_ID="${1#--exit=}"
+                [ -n "$_EXIT_ARG_ID" ] || { echo "ERROR: флаг --exit требует ID выхода" >&2; return 1; }
+                shift
+                ;;
+            -*)
+                echo "ERROR: неизвестный флаг: $1" >&2
+                return 1
+                ;;
+            *)
+                if [ -z "$_EXIT_ARG_VAL" ]; then
+                    _EXIT_ARG_VAL="$1"
+                else
+                    echo "ERROR: лишний аргумент: $1" >&2
+                    return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    [ -n "$_EXIT_ARG_VAL" ] || return 2
+    return 0
+}
+
+cli_exit_help() {
+    cat <<'EOF'
+Управление дополнительными выходами WARPER (multi-outbound)
+
+Использование: warper exit <КОМАНДА> [АРГУМЕНТЫ]
+
+Основные команды:
+  exit list [--json]                  список всех выходов (порядок = приоритет)
+  exit show ID [--json]               подробная информация о выходе (без секретов)
+  exit add ID ПРОТОКОЛ ИСТОЧНИК [ОПЦИИ]
+                                      добавить выход
+      Протоколы и источники:
+        vless   'vless://...'
+        hy2     'hy2://...'
+        ss      'ss://...'  (или: slave СЕРВЕР ПОРТ ПАРОЛЬ)
+        wg      /путь/к.conf
+        openvpn /путь/к.ovpn [ЛОГИН ПАРОЛЬ]
+        warp    wgcf | system | root | /путь/к.conf
+      Опции:
+        --name ИМЯ                    отображаемое имя
+        --dns IP                      DNS-сервер для L3-выхода (wg/openvpn/warp)
+        --dns-transport tcp|udp       транспорт DNS для L3-выхода
+        --mtu 1280-1500               MTU для L3-выхода
+        --user ЛОГИН --pass ПАРОЛЬ    учётные данные OpenVPN
+        --disabled                    добавить выключенным
+        --json                        вывод в формате JSON
+  exit update ID [ОПЦИИ]              обновить имя, DNS, MTU или источник выхода
+        --source ПРОТОКОЛ ИСТОЧНИК    заменить подключение, сохранив списки
+        --name ИМЯ | --dns IP | --dns-transport tcp|udp|"" | --mtu N|""
+  exit remove ID [--keep-files] [--json]
+                                      удалить выход (и его файлы без --keep-files)
+  exit enable ID [--json]             включить выход
+  exit disable ID [--json]            выключить выход (файлы и настройки сохраняются)
+  exit move ID ПОЗИЦИЯ [--json]       переместить выход в порядке приоритета (1..N)
+
+Маршруты конкретного выхода:
+  exit domains ID [list [--all|--raw] | raw]
+  exit domains ID add|remove ДОМЕН [--json]
+  exit domains ID save [--json]       заменить domains.txt текстом из stdin
+  exit domains ID edit                открыть domains.txt в редакторе
+  exit ips ID [list [--raw] | raw]
+  exit ips ID add|remove CIDR [--json]
+  exit ips ID save [--json]           заменить ip-ranges.txt текстом из stdin
+  exit ips ID edit                    открыть ip-ranges.txt в редакторе
+  exit bind-list ID gemini|chatgpt [--json]
+  exit unbind-list ID gemini|chatgpt [--json]
+  exit bind-catalog ID ИМЯ [--json]
+  exit unbind-catalog ID ИМЯ [--json]
+
+Диагностика и тестирование:
+  exit conflicts [--json]             пересечения доменов и CIDR между выходами
+  exit test ID [--url URL] [--timeout СЕК] [--json]
+                                      проверить связность через временный sing-box
+
+Быстрые опции в обычных командах:
+  warper add ДОМЕН --exit ID          warper remove ДОМЕН --exit ID
+  warper ipadd CIDR --exit ID         warper ipremove CIDR --exit ID
+  warper enable gemini --exit ID      warper disable gemini --exit ID
+EOF
+}
+
+_cli_exit_list() {
+    local as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            *) echo "ERROR: неизвестный аргумент: $1" >&2; return 1 ;;
+        esac
+    done
+
+    local summary
+    summary=$(exits_summary_json)
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$summary"
+        return 0
+    fi
+
+    echo -e "${CYAN}По умолчанию (default):${NC} $(outbound_mode_label)"
+    local count
+    count=$(jq 'length' <<< "$summary" 2>/dev/null || echo 0)
+    if [ "$count" -eq 0 ]; then
+        echo -e "${YELLOW}Дополнительных выходов нет.${NC}"
+        echo -e "Добавить: ${CYAN}warper exit add ID vless|hy2|ss|wg|openvpn|warp ИСТОЧНИК${NC}"
+        return 0
+    fi
+
+    echo -e "\n${CYAN}Дополнительные выходы (порядок = приоритет правил):${NC}"
+    local line
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        echo -e "$line"
+    done < <(jq -r '.[] |
+        "  " + (.position | tostring) + ". " +
+        (if .enabled then "[ВКЛ]  " else "[ВЫКЛ] " end) +
+        .id +
+        (if (.name != null and .name != "" and .name != .id) then " («" + .name + "»)" else "" end) +
+        " — " + .protocol_label +
+        " (" + (.server // "?") + ":" + ((.port // (.ports[0] // "?")) | tostring) + ")" +
+        " | " + (.domains_count | tostring) + " дом., " + (.ip_ranges_count | tostring) + " CIDR" +
+        (if (.lists | length) > 0 then ", списки: " + (.lists | join(",")) else "" end) +
+        (if (.catalogs | length) > 0 then ", каталоги: " + (.catalogs | join(",")) else "" end)
+    ' <<< "$summary" 2>/dev/null)
+
+    local warn_cnt
+    warn_cnt=$(exits_conflicts_json | jq '[.[] | select(.severity == "warning")] | length' 2>/dev/null || echo 0)
+    if [ "$warn_cnt" -gt 0 ]; then
+        echo -e "\n${YELLOW}⚠ Обнаружено пересечений: ${warn_cnt} (подробнее: warper exit conflicts)${NC}"
+    fi
+    if ! exits_rules_in_sync; then
+        echo -e "${YELLOW}⚠ Правила sing-box не синхронизированы (выполните: warper sync)${NC}"
+    fi
+    return 0
+}
+
+_cli_exit_show() {
+    local id="" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit show ID [--json]" >&2
+        return 1
+    fi
+
+    local info
+    info=$(python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" show --id "$id" --subnet "$SUBNET") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$info"
+        return 0
+    fi
+
+    local name enabled proto kind server port pos total dns_srv dns_tr mtu
+    local dom_file ip_file cust_cnt eff_cnt ip_cnt lists cats
+    name=$(jq -r '.name' <<< "$info")
+    enabled=$(jq -r '.enabled' <<< "$info")
+    proto=$(jq -r '.protocol_label' <<< "$info")
+    kind=$(jq -r '.kind' <<< "$info")
+    server=$(jq -r '.server // "?"' <<< "$info")
+    port=$(jq -r '.port // (.ports[0] // "?")' <<< "$info")
+    pos=$(jq -r '.position' <<< "$info")
+    total=$(jq -r '.total_exits' <<< "$info")
+    dns_srv=$(jq -r '.dns_server // empty' <<< "$info")
+    dns_tr=$(jq -r '.dns_transport // empty' <<< "$info")
+    mtu=$(jq -r '.mtu // empty' <<< "$info")
+    dom_file=$(jq -r '.domains_file' <<< "$info")
+    ip_file=$(jq -r '.ip_ranges_file' <<< "$info")
+    cust_cnt=$(jq -r '.custom_domains_count' <<< "$info")
+    eff_cnt=$(jq -r '.domains_count' <<< "$info")
+    ip_cnt=$(jq -r '.ip_ranges_count' <<< "$info")
+    lists=$(jq -r '(.lists // []) | join(", ")' <<< "$info")
+    cats=$(jq -r '(.catalogs // []) | join(", ")' <<< "$info")
+
+    local status_str
+    if [ "$enabled" = "true" ]; then status_str="${GREEN}ВКЛ${NC}"
+    else status_str="${RED}ВЫКЛ${NC}"; fi
+
+    echo -e "${CYAN}Выход:${NC}        ${YELLOW}${id}${NC} (${name})"
+    echo -e "${CYAN}Статус:${NC}       ${status_str} | Приоритет: ${pos} из ${total}"
+    echo -e "${CYAN}Протокол:${NC}     ${proto} (${kind})"
+    echo -e "${CYAN}Сервер:${NC}       ${server}:${port}"
+    if [ "$kind" = "endpoint" ]; then
+        echo -e "${CYAN}DNS выхода:${NC}   ${dns_srv:-1.1.1.1} (${dns_tr:-${DNS_TRANSPORT:-tcp}})"
+        [ -n "$mtu" ] && echo -e "${CYAN}MTU:${NC}          ${mtu}"
+    fi
+    echo -e "${CYAN}Домены:${NC}       ${eff_cnt} всего (своих: ${cust_cnt}) — ${dom_file}"
+    echo -e "${CYAN}IP-подсети:${NC}   ${ip_cnt} CIDR — ${ip_file}"
+    [ -n "$lists" ] && echo -e "${CYAN}Списки:${NC}       ${lists}"
+    [ -n "$cats" ] && echo -e "${CYAN}Каталоги:${NC}     ${cats}"
+
+    local cmsg
+    while IFS= read -r cmsg; do
+        [ -z "$cmsg" ] && continue
+        echo -e "${YELLOW}⚠ ${cmsg}${NC}"
+    done < <(jq -r '.conflicts[]?.message' <<< "$info" 2>/dev/null || true)
+    return 0
+}
+
+_cli_exit_add() {
+    local id="" proto="" source="" ov_user="" ov_pass=""
+    local opt_name="" opt_dns="" opt_dns_tr="" opt_mtu="" opt_disabled=0 as_json=0
+    local -a pos_args=()
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --name)
+                [ $# -ge 2 ] || { echo "ERROR: --name требует значение" >&2; return 1; }
+                opt_name="$2"; shift 2 ;;
+            --name=*) opt_name="${1#--name=}"; shift ;;
+            --dns|--dns-server)
+                [ $# -ge 2 ] || { echo "ERROR: $1 требует IPv4" >&2; return 1; }
+                opt_dns="$2"; shift 2 ;;
+            --dns=*) opt_dns="${1#--dns=}"; shift ;;
+            --dns-server=*) opt_dns="${1#--dns-server=}"; shift ;;
+            --dns-transport)
+                [ $# -ge 2 ] || { echo "ERROR: --dns-transport требует tcp|udp" >&2; return 1; }
+                opt_dns_tr="$2"; shift 2 ;;
+            --dns-transport=*) opt_dns_tr="${1#--dns-transport=}"; shift ;;
+            --mtu)
+                [ $# -ge 2 ] || { echo "ERROR: --mtu требует число 1280-1500" >&2; return 1; }
+                opt_mtu="$2"; shift 2 ;;
+            --mtu=*) opt_mtu="${1#--mtu=}"; shift ;;
+            --user)
+                [ $# -ge 2 ] || { echo "ERROR: --user требует значение" >&2; return 1; }
+                ov_user="$2"; shift 2 ;;
+            --user=*) ov_user="${1#--user=}"; shift ;;
+            --pass)
+                [ $# -ge 2 ] || { echo "ERROR: --pass требует значение" >&2; return 1; }
+                ov_pass="$2"; shift 2 ;;
+            --pass=*) ov_pass="${1#--pass=}"; shift ;;
+            --disabled) opt_disabled=1; shift ;;
+            --json) as_json=1; shift ;;
+            --) shift; while [ $# -gt 0 ]; do pos_args+=("$1"); shift; done ;;
+            -*)
+                echo "ERROR: неизвестный флаг: $1" >&2
+                return 1
+                ;;
+            *)
+                pos_args+=("$1"); shift ;;
+        esac
+    done
+
+    if [ ${#pos_args[@]} -lt 3 ]; then
+        echo "Использование: warper exit add ID vless|hy2|ss|wg|openvpn|warp ИСТОЧНИК [USER PASS] [--name ...] [--dns IP] [--dns-transport tcp|udp] [--mtu N] [--disabled] [--json]" >&2
+        return 1
+    fi
+
+    id="${pos_args[0]}"
+    proto="${pos_args[1]}"
+    source="${pos_args[2]}"
+    if [ -z "$ov_user" ] && [ ${#pos_args[@]} -ge 4 ]; then
+        ov_user="${pos_args[3]}"
+    fi
+    if [ -z "$ov_pass" ] && [ ${#pos_args[@]} -ge 5 ]; then
+        ov_pass="${pos_args[4]}"
+    fi
+
+    local out
+    if [ -n "$ov_user" ] || [ -n "$ov_pass" ]; then
+        out=$(
+            EXIT_NAME="$opt_name" \
+            EXIT_DNS="$opt_dns" \
+            EXIT_DNS_TRANSPORT="$opt_dns_tr" \
+            EXIT_MTU="$opt_mtu" \
+            EXIT_DISABLED="$opt_disabled" \
+            exit_add "$id" "$proto" "$source" "$ov_user" "$ov_pass"
+        ) || return 1
+    else
+        out=$(
+            EXIT_NAME="$opt_name" \
+            EXIT_DNS="$opt_dns" \
+            EXIT_DNS_TRANSPORT="$opt_dns_tr" \
+            EXIT_MTU="$opt_mtu" \
+            EXIT_DISABLED="$opt_disabled" \
+            exit_add "$id" "$proto" "$source"
+        ) || return 1
+    fi
+
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+
+    local lbl srv port_s
+    lbl=$(jq -r '.protocol_label' <<< "$out")
+    srv=$(jq -r '.server // "?"' <<< "$out")
+    port_s=$(jq -r '.port // (.ports[0] // "?")' <<< "$out")
+    if [ "$opt_disabled" = "1" ]; then
+        echo -e "${GREEN}Выход '${id}' добавлен (выключен): ${lbl} (${srv}:${port_s})${NC}"
+    else
+        echo -e "${GREEN}Выход '${id}' добавлен и активирован: ${lbl} (${srv}:${port_s})${NC}"
+    fi
+    return 0
+}
+
+_cli_exit_update() {
+    local id="" proto="" source="" ov_user="" ov_pass=""
+    local has_name=0 opt_name="" has_dns=0 opt_dns=""
+    local has_dns_tr=0 opt_dns_tr="" has_mtu=0 opt_mtu=""
+    local has_source=0 as_json=0
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --name)
+                [ $# -ge 2 ] || { echo "ERROR: --name требует значение" >&2; return 1; }
+                has_name=1; opt_name="$2"; shift 2 ;;
+            --name=*) has_name=1; opt_name="${1#--name=}"; shift ;;
+            --dns|--dns-server)
+                [ $# -ge 2 ] || { echo "ERROR: $1 требует значение" >&2; return 1; }
+                has_dns=1; opt_dns="$2"; shift 2 ;;
+            --dns=*) has_dns=1; opt_dns="${1#--dns=}"; shift ;;
+            --dns-server=*) has_dns=1; opt_dns="${1#--dns-server=}"; shift ;;
+            --dns-transport)
+                [ $# -ge 2 ] || { echo "ERROR: --dns-transport требует tcp|udp|\"\"" >&2; return 1; }
+                has_dns_tr=1; opt_dns_tr="$2"; shift 2 ;;
+            --dns-transport=*) has_dns_tr=1; opt_dns_tr="${1#--dns-transport=}"; shift ;;
+            --mtu)
+                [ $# -ge 2 ] || { echo "ERROR: --mtu требует 1280-1500 или \"\"" >&2; return 1; }
+                has_mtu=1; opt_mtu="$2"; shift 2 ;;
+            --mtu=*) has_mtu=1; opt_mtu="${1#--mtu=}"; shift ;;
+            --proto)
+                [ $# -ge 2 ] || { echo "ERROR: --proto требует протокол" >&2; return 1; }
+                proto="$2"; shift 2 ;;
+            --proto=*) proto="${1#--proto=}"; shift ;;
+            --source)
+                if [ -n "$proto" ]; then
+                    [ $# -ge 2 ] || { echo "ERROR: --source требует источник" >&2; return 1; }
+                    has_source=1; source="$2"; shift 2
+                else
+                    [ $# -ge 3 ] || { echo "ERROR: --source требует ПРОТОКОЛ ИСТОЧНИК" >&2; return 1; }
+                    has_source=1; proto="$2"; source="$3"; shift 3
+                fi
+                ;;
+            --user)
+                [ $# -ge 2 ] || { echo "ERROR: --user требует значение" >&2; return 1; }
+                ov_user="$2"; shift 2 ;;
+            --user=*) ov_user="${1#--user=}"; shift ;;
+            --pass)
+                [ $# -ge 2 ] || { echo "ERROR: --pass требует значение" >&2; return 1; }
+                ov_pass="$2"; shift 2 ;;
+            --pass=*) ov_pass="${1#--pass=}"; shift ;;
+            --json) as_json=1; shift ;;
+            -*)
+                echo "ERROR: неизвестный флаг: $1" >&2
+                return 1
+                ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit update ID [--name ...] [--dns IP] [--dns-transport tcp|udp|\"\"] [--mtu N|\"\"] [--source PROTO SOURCE] [--json]" >&2
+        return 1
+    fi
+
+    if [ "$has_name" = "0" ] && [ "$has_dns" = "0" ] && [ "$has_dns_tr" = "0" ] && \
+       [ "$has_mtu" = "0" ] && [ "$has_source" = "0" ]; then
+        echo "ERROR: укажите хотя бы один параметр для обновления (--name, --dns, --dns-transport, --mtu, --source)" >&2
+        return 1
+    fi
+
+    local -a margs=(update --id "$id")
+    local parsed_tmp=""
+    if [ "$has_source" = "1" ]; then
+        parsed_tmp=$(mktemp /tmp/warper-exit-parsed.XXXXXX)
+        local parse_rc=0
+        if [ -n "$ov_user" ] || [ -n "$ov_pass" ]; then
+            _exits_parse_source "$proto" "$source" "$ov_user" "$ov_pass" > "$parsed_tmp" || parse_rc=$?
+        else
+            _exits_parse_source "$proto" "$source" > "$parsed_tmp" || parse_rc=$?
+        fi
+        if [ "$parse_rc" -ne 0 ]; then
+            rm -f "$parsed_tmp"
+            return 1
+        fi
+        margs+=(--parsed-json "$parsed_tmp")
+    fi
+    [ "$has_name" = "1" ] && margs+=(--name "$opt_name")
+    [ "$has_dns" = "1" ] && margs+=(--dns-server "$opt_dns")
+    [ "$has_dns_tr" = "1" ] && margs+=(--dns-transport "$opt_dns_tr")
+    [ "$has_mtu" = "1" ] && margs+=(--mtu "$opt_mtu")
+
+    local out rc=0
+    out=$(exits_apply_mutation full "${margs[@]}") || rc=$?
+    [ -n "$parsed_tmp" ] && rm -f "$parsed_tmp"
+    [ "$rc" -eq 0 ] || return "$rc"
+
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    echo -e "${GREEN}Выход '${id}' обновлён.${NC}"
+    return 0
+}
+
+_cli_exit_remove() {
+    local id="" keep_files=0 as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --keep-files) keep_files=1; shift ;;
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit remove ID [--keep-files] [--json]" >&2
+        return 1
+    fi
+
+    local -a margs=(remove --id "$id")
+    [ "$keep_files" = "1" ] && margs+=(--keep-files)
+
+    local out
+    out=$(exits_apply_mutation full "${margs[@]}") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    echo -e "${GREEN}Выход '${id}' удалён.${NC}"
+    return 0
+}
+
+_cli_exit_toggle() {
+    local action="$1"; shift
+    local id="" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit ${action} ID [--json]" >&2
+        return 1
+    fi
+
+    local out
+    out=$(exits_apply_mutation full "$action" --id "$id") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    if [ "$action" = "enable" ]; then
+        echo -e "${GREEN}Выход '${id}' включён.${NC}"
+    else
+        echo -e "${YELLOW}Выход '${id}' выключен.${NC}"
+    fi
+    return 0
+}
+
+_cli_exit_move() {
+    local id="" pos="" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                elif [ -z "$pos" ]; then pos="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ] || [ -z "$pos" ] || [[ ! "$pos" =~ ^[0-9]+$ ]]; then
+        echo "Использование: warper exit move ID ПОЗИЦИЯ [--json]" >&2
+        return 1
+    fi
+
+    local out
+    out=$(exits_apply_mutation full move --id "$id" --position "$pos") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    local order
+    order=$(jq -r '.order | join(" → ")' <<< "$out")
+    echo -e "${GREEN}Приоритет выхода '${id}' изменён (#${pos}): ${order}${NC}"
+    return 0
+}
+
+_cli_exit_domains() {
+    local id="${1:-}"
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit domains ID [list [--all|--raw] | raw | add DOMAIN | remove DOMAIN | save | edit]" >&2
+        return 1
+    fi
+    shift
+
+    local sub="${1:-list}"
+    [ $# -gt 0 ] && shift
+
+    case "$sub" in
+        list)
+            local mode_flag="--custom-only"
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --all) mode_flag=""; shift ;;
+                    --raw) mode_flag="--raw"; shift ;;
+                    *) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                esac
+            done
+            if [ -n "$mode_flag" ]; then
+                python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" domains --exit "$id" "$mode_flag"
+            else
+                python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" domains --exit "$id"
+            fi
+            ;;
+        raw)
+            python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" domains --exit "$id" --raw
+            ;;
+        add|remove|rm)
+            local dom="" as_json=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) as_json=1; shift ;;
+                    -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                    *)
+                        if [ -z "$dom" ]; then dom="$1"
+                        else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                        fi
+                        shift
+                        ;;
+                esac
+            done
+            if [ -z "$dom" ]; then
+                echo "Использование: warper exit domains $id $sub ДОМЕН [--json]" >&2
+                return 1
+            fi
+            local mact="add-domain"
+            [ "$sub" != "add" ] && mact="remove-domain"
+            local out
+            out=$(exits_apply_mutation domains "$mact" --id "$id" --domain "$dom") || return 1
+            if [ "$as_json" = "1" ]; then
+                printf '%s\n' "$out"
+                return 0
+            fi
+            local norm changed
+            norm=$(jq -r '.domain' <<< "$out")
+            changed=$(jq -r '.changed' <<< "$out")
+            if [ "$sub" = "add" ]; then
+                if [ "$changed" = "true" ]; then
+                    echo -e "${GREEN}Домен добавлен в выход '${id}': ${norm}${NC}"
+                else
+                    echo -e "${YELLOW}Домен уже есть в выходе '${id}': ${norm}${NC}"
+                fi
+            else
+                if [ "$changed" = "true" ]; then
+                    echo -e "${GREEN}Домен удалён из выхода '${id}': ${norm}${NC}"
+                else
+                    echo -e "${YELLOW}Домен не найден в выходе '${id}': ${norm}${NC}"
+                fi
+            fi
+            ;;
+        save)
+            local as_json=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) as_json=1; shift ;;
+                    *) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                esac
+            done
+            local in_tmp out rc=0
+            in_tmp=$(mktemp /tmp/warper-exit-doms.XXXXXX)
+            cat > "$in_tmp"
+            out=$(exits_apply_mutation domains save-domains --id "$id" --input "$in_tmp") || rc=$?
+            rm -f "$in_tmp"
+            [ "$rc" -eq 0 ] || return "$rc"
+            if [ "$as_json" = "1" ]; then
+                printf '%s\n' "$out"
+                return 0
+            fi
+            local cnt
+            cnt=$(jq -r '.custom_domains_count' <<< "$out")
+            echo -e "${GREEN}Сохранено доменов для выхода '${id}': ${cnt}${NC}"
+            ;;
+        edit)
+            is_interactive || { echo "ERROR: edit requires a terminal" >&2; return 1; }
+            local info dom_file before_hash after_hash
+            info=$(python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" manage get --id "$id") || return 1
+            dom_file=$(jq -r '.domains_file' <<< "$info")
+            before_hash=$(sha256sum "$dom_file" 2>/dev/null | awk '{print $1}')
+            "${EDITOR:-nano}" "$dom_file"
+            after_hash=$(sha256sum "$dom_file" 2>/dev/null | awk '{print $1}')
+            if [ "$before_hash" != "$after_hash" ]; then
+                if is_warper_active; then
+                    exits_sync_runtime || return 1
+                    patch_kresd >/dev/null 2>&1 || true
+                else
+                    sync_domains
+                    if [ -f "$SINGBOX_CONF" ]; then
+                        build_singbox_config_unified >/dev/null 2>&1 || true
+                    fi
+                fi
+                echo -e "${GREEN}Домены выхода '${id}' обновлены.${NC}"
+            else
+                echo -e "${YELLOW}Изменений нет.${NC}"
+            fi
+            ;;
+        *)
+            echo "Использование: warper exit domains ID [list [--all|--raw] | raw | add DOMAIN | remove DOMAIN | save | edit]" >&2
+            return 1
+            ;;
+    esac
+}
+
+_cli_exit_ips() {
+    local id="${1:-}"
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit ips ID [list [--raw] | raw | add CIDR | remove CIDR | save | edit]" >&2
+        return 1
+    fi
+    shift
+
+    local sub="${1:-list}"
+    [ $# -gt 0 ] && shift
+
+    case "$sub" in
+        list)
+            local raw_flag=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --raw) raw_flag=1; shift ;;
+                    *) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                esac
+            done
+            if [ "$raw_flag" = "1" ]; then
+                python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" ip-ranges --exit "$id" --raw
+            else
+                python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" ip-ranges --exit "$id" --subnet "$SUBNET"
+            fi
+            ;;
+        raw)
+            python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" ip-ranges --exit "$id" --raw
+            ;;
+        add|remove|rm)
+            local cidr="" as_json=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) as_json=1; shift ;;
+                    -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                    *)
+                        if [ -z "$cidr" ]; then cidr="$1"
+                        else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                        fi
+                        shift
+                        ;;
+                esac
+            done
+            if [ -z "$cidr" ]; then
+                echo "Использование: warper exit ips $id $sub A.B.C.D/M [--json]" >&2
+                return 1
+            fi
+            local mact="add-ip"
+            [ "$sub" != "add" ] && mact="remove-ip"
+            local out
+            out=$(exits_apply_mutation ips "$mact" --id "$id" --cidr "$cidr" --subnet "$SUBNET") || return 1
+            if [ "$as_json" = "1" ]; then
+                printf '%s\n' "$out"
+                return 0
+            fi
+            local norm changed
+            norm=$(jq -r '.cidr' <<< "$out")
+            changed=$(jq -r '.changed' <<< "$out")
+            if [ "$sub" = "add" ]; then
+                if [ "$changed" = "true" ]; then
+                    echo -e "${GREEN}Подсеть добавлена в выход '${id}': ${norm}${NC}"
+                else
+                    echo -e "${YELLOW}Подсеть уже есть в выходе '${id}': ${norm}${NC}"
+                fi
+            else
+                if [ "$changed" = "true" ]; then
+                    echo -e "${GREEN}Подсеть удалена из выхода '${id}': ${norm}${NC}"
+                else
+                    echo -e "${YELLOW}Подсеть не найдена в выходе '${id}': ${norm}${NC}"
+                fi
+            fi
+            ;;
+        save)
+            local as_json=0
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json) as_json=1; shift ;;
+                    *) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+                esac
+            done
+            local in_tmp out rc=0
+            in_tmp=$(mktemp /tmp/warper-exit-ips.XXXXXX)
+            cat > "$in_tmp"
+            out=$(exits_apply_mutation ips save-ips --id "$id" --input "$in_tmp" --subnet "$SUBNET") || rc=$?
+            rm -f "$in_tmp"
+            [ "$rc" -eq 0 ] || return "$rc"
+            if [ "$as_json" = "1" ]; then
+                printf '%s\n' "$out"
+                return 0
+            fi
+            local cnt
+            cnt=$(jq -r '.ip_ranges_count' <<< "$out")
+            echo -e "${GREEN}Сохранено подсетей для выхода '${id}': ${cnt}${NC}"
+            ;;
+        edit)
+            is_interactive || { echo "ERROR: edit requires a terminal" >&2; return 1; }
+            local info ip_file before_hash after_hash
+            info=$(python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" manage get --id "$id") || return 1
+            ip_file=$(jq -r '.ip_ranges_file' <<< "$info")
+            before_hash=$(sha256sum "$ip_file" 2>/dev/null | awk '{print $1}')
+            "${EDITOR:-nano}" "$ip_file"
+            after_hash=$(sha256sum "$ip_file" 2>/dev/null | awk '{print $1}')
+            if [ "$before_hash" != "$after_hash" ]; then
+                if is_warper_active; then
+                    sync_ip_ranges || return 1
+                else
+                    if [ -f "$SINGBOX_CONF" ]; then
+                        build_singbox_config_unified >/dev/null 2>&1 || true
+                    fi
+                fi
+                echo -e "${GREEN}IP-подсети выхода '${id}' обновлены.${NC}"
+            else
+                echo -e "${YELLOW}Изменений нет.${NC}"
+            fi
+            ;;
+        *)
+            echo "Использование: warper exit ips ID [list [--raw] | raw | add CIDR | remove CIDR | save | edit]" >&2
+            return 1
+            ;;
+    esac
+}
+
+_cli_exit_bind_list() {
+    local action="$1"; shift
+    local id="" lname="" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                elif [ -z "$lname" ]; then lname="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ] || [ -z "$lname" ]; then
+        echo "Использование: warper exit ${action} ID gemini|chatgpt [--json]" >&2
+        return 1
+    fi
+
+    if [ "$action" = "bind-list" ] && [ ! -f "$DOWNLOAD_DIR/${lname}.txt" ]; then
+        echo -e "${YELLOW}Предупреждение: файл $DOWNLOAD_DIR/${lname}.txt не найден (выполните: warper listupdate)${NC}" >&2
+    fi
+
+    local out
+    out=$(exits_apply_mutation domains "$action" --id "$id" --list "$lname") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    if [ "$action" = "bind-list" ]; then
+        echo -e "${GREEN}Список '${lname}' привязан к выходу '${id}'.${NC}"
+    else
+        echo -e "${YELLOW}Список '${lname}' отвязан от выхода '${id}'.${NC}"
+    fi
+    return 0
+}
+
+_cli_exit_bind_catalog() {
+    local action="$1"; shift
+    local id="" cname="" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                elif [ -z "$cname" ]; then cname="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+    if [ -z "$id" ] || [ -z "$cname" ]; then
+        echo "Использование: warper exit ${action} ID КАТАЛОГ [--json]" >&2
+        return 1
+    fi
+
+    if [ "$action" = "bind-catalog" ] && declare -F catalog_is_installed >/dev/null 2>&1; then
+        if ! catalog_is_installed "$cname"; then
+            echo -e "${YELLOW}Предупреждение: каталог '${cname}' ещё не установлен (warper catalog add ${cname})${NC}" >&2
+        fi
+    fi
+
+    local out
+    out=$(exits_apply_mutation domains "$action" --id "$id" --catalog "$cname") || return 1
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    if [ "$action" = "bind-catalog" ]; then
+        echo -e "${GREEN}Каталог '${cname}' привязан к выходу '${id}'.${NC}"
+    else
+        echo -e "${YELLOW}Каталог '${cname}' отвязан от выхода '${id}'.${NC}"
+    fi
+    return 0
+}
+
+_cli_exit_conflicts() {
+    local as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) as_json=1; shift ;;
+            *) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+        esac
+    done
+
+    local conflicts
+    conflicts=$(exits_conflicts_json)
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$conflicts"
+        return 0
+    fi
+
+    local total
+    total=$(jq 'length' <<< "$conflicts" 2>/dev/null || echo 0)
+    if [ "$total" -eq 0 ]; then
+        echo -e "${GREEN}Пересечений между активными выходами не обнаружено.${NC}"
+        return 0
+    fi
+
+    local sev msg
+    while IFS=$'\t' read -r sev msg; do
+        [ -z "$msg" ] && continue
+        if [ "$sev" = "warning" ]; then
+            echo -e " ${YELLOW}⚠${NC} ${msg}"
+        else
+            echo -e " ${CYAN}ℹ${NC} ${msg}"
+        fi
+    done < <(jq -r '.[] | [.severity, .message] | @tsv' <<< "$conflicts" 2>/dev/null)
+    return 0
+}
+
+_cli_exit_test() {
+    local id="" url="https://api.ipify.org" timeout="12" as_json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --url)
+                [ $# -ge 2 ] || { echo "ERROR: --url требует адрес" >&2; return 1; }
+                url="$2"; shift 2 ;;
+            --url=*) url="${1#--url=}"; shift ;;
+            --timeout)
+                [ $# -ge 2 ] || { echo "ERROR: --timeout требует число (1-60)" >&2; return 1; }
+                timeout="$2"; shift 2 ;;
+            --timeout=*) timeout="${1#--timeout=}"; shift ;;
+            --json) as_json=1; shift ;;
+            -*) echo "ERROR: неизвестный флаг: $1" >&2; return 1 ;;
+            *)
+                if [ -z "$id" ]; then id="$1"
+                else echo "ERROR: лишний аргумент: $1" >&2; return 1
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$id" ]; then
+        echo "Использование: warper exit test ID [--url URL] [--timeout СЕК] [--json]" >&2
+        return 1
+    fi
+    if [[ ! "$timeout" =~ ^[0-9]+$ ]] || (( timeout < 1 || timeout > 60 )); then
+        echo "ERROR: --timeout должен быть целым числом от 1 до 60" >&2
+        return 1
+    fi
+
+    local out rc=0
+    out=$(python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" test \
+        --id "$id" --url "$url" --timeout "$timeout" \
+        --dns-transport "${DNS_TRANSPORT:-tcp}") || rc=$?
+
+    if [ -z "$out" ]; then
+        return "$rc"
+    fi
+
+    if [ "$as_json" = "1" ]; then
+        printf '%s\n' "$out"
+        return "$rc"
+    fi
+
+    local ok ip http_code lat err proto srv port_s
+    ok=$(jq -r '.ok' <<< "$out" 2>/dev/null || echo "false")
+    ip=$(jq -r '.ip // empty' <<< "$out" 2>/dev/null || true)
+    http_code=$(jq -r '.http_code // empty' <<< "$out" 2>/dev/null || true)
+    lat=$(jq -r '.latency_ms // empty' <<< "$out" 2>/dev/null || true)
+    err=$(jq -r '.error // empty' <<< "$out" 2>/dev/null || true)
+    proto=$(jq -r '.protocol_label // empty' <<< "$out" 2>/dev/null || true)
+    srv=$(jq -r '.server // "?"' <<< "$out" 2>/dev/null || true)
+    port_s=$(jq -r '.port // "?"' <<< "$out" 2>/dev/null || true)
+
+    if [ "$ok" = "true" ]; then
+        local details="HTTP ${http_code:-200}"
+        [ -n "$ip" ] && details="IP: ${ip}, ${details}"
+        [ -n "$lat" ] && details="${details}, ${lat} мс"
+        echo -e "${GREEN}✔ Выход '${id}' (${proto}, ${srv}:${port_s}) доступен — ${details}${NC}"
+        return 0
+    else
+        echo -e "${RED}✘ Выход '${id}' (${proto}, ${srv}:${port_s}) недоступен${NC}"
+        [ -n "$err" ] && echo -e "  ${YELLOW}${err}${NC}" >&2
+        return 1
+    fi
+}
+
+cli_exit() {
+    local sub="${1:-help}"
+    [ $# -gt 0 ] && shift
+
+    case "$sub" in
+        list|ls)        _cli_exit_list "$@" ;;
+        show|info)      _cli_exit_show "$@" ;;
+        add)            _cli_exit_add "$@" ;;
+        update)         _cli_exit_update "$@" ;;
+        remove|rm)      _cli_exit_remove "$@" ;;
+        enable)         _cli_exit_toggle enable "$@" ;;
+        disable)        _cli_exit_toggle disable "$@" ;;
+        move)           _cli_exit_move "$@" ;;
+        domains)        _cli_exit_domains "$@" ;;
+        ips)            _cli_exit_ips "$@" ;;
+        bind-list)      _cli_exit_bind_list bind-list "$@" ;;
+        unbind-list)    _cli_exit_bind_list unbind-list "$@" ;;
+        bind-catalog)   _cli_exit_bind_catalog bind-catalog "$@" ;;
+        unbind-catalog) _cli_exit_bind_catalog unbind-catalog "$@" ;;
+        conflicts)      _cli_exit_conflicts "$@" ;;
+        test)           _cli_exit_test "$@" ;;
+        help|--help|-h|"") cli_exit_help ;;
+        *)
+            echo "Неизвестная подкоманда exit: $sub" >&2
+            echo "Справка: warper exit help" >&2
+            return 1
+            ;;
+    esac
 }
 

@@ -112,6 +112,9 @@ prompt_apply() {
     read -r -e -p "Выбор [Y/n] (по умолчанию Y): " apply_choice
     if [[ -z "$apply_choice" || "$apply_choice" == "Y" || "$apply_choice" == "y" ]]; then
         if patch_kresd > /dev/null 2>&1; then
+            if declare -F exits_sync_runtime >/dev/null 2>&1; then
+                exits_sync_runtime >/dev/null 2>&1 || true
+            fi
             echo -e "${GREEN}Изменения успешно применены!${NC}"
         else
             echo -e "${RED}Не удалось применить изменения к DNS.${NC}"
