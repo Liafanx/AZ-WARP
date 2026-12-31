@@ -327,7 +327,7 @@ mkdir -p "$WARPER_DIR" "$DOWNLOAD_DIR" "$WGCF_DIR"
 if [ ! -f "$MASTER_FILE" ]; then
 cat << 'EOF' > "$MASTER_FILE"
 # ==========================================
-# СПИСОК ДОМЕНОВ ДЛЯ МАРШРУТИЗАЦИИ WARP
+# СПИСОК ДОМЕНОВ ДЛЯ МАРШРУТИЗАЦИИ WARPER
 # Строки, начинающиеся с '#', игнорируются.
 # ⚠️ НЕ удаляйте служебные маркеры блоков GEMINI/CHATGPT
 # ==========================================
@@ -347,7 +347,7 @@ if has_list_block "gemini" "$MASTER_FILE"; then
     echo -e "${GREEN}✔ Домены Gemini уже присутствуют в списке. Пропускаем.${NC}"
 else
     while true; do
-        read -r -p "Добавить Gemini в список доменов для WARP? (Y/n): " prompt_gemini < /dev/tty
+        read -r -p "Добавить Gemini в список доменов для WARPER? (Y/n): " prompt_gemini < /dev/tty
         if [[ -z "$prompt_gemini" || "$prompt_gemini" =~ ^[Yy]$ ]]; then
             ADD_GEMINI="y"
             break
@@ -364,7 +364,7 @@ if has_list_block "chatgpt" "$MASTER_FILE"; then
     echo -e "${GREEN}✔ Домены ChatGPT уже присутствуют в списке. Пропускаем.${NC}"
 else
     while true; do
-        read -r -p "Добавить ChatGPT в список доменов для WARP? (Y/n): " prompt_chatgpt < /dev/tty
+        read -r -p "Добавить ChatGPT в список доменов для WARPER? (Y/n): " prompt_chatgpt < /dev/tty
         if [[ -z "$prompt_chatgpt" || "$prompt_chatgpt" =~ ^[Yy]$ ]]; then
             ADD_CHATGPT="y"
             break

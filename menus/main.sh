@@ -181,7 +181,7 @@ show_main_menu() {
     else
         fullvpn_resolve_display="${RED}ВЫКЛ${NC}"
     fi
-    echo -e " 🌐 ${CYAN}FullVPN WARP доменов:${NC}  $fullvpn_resolve_display"
+    echo -e " 🌐 ${CYAN}FullVPN WARPER доменов:${NC}  $fullvpn_resolve_display"
     if [ "$(cli_resolve status)" = "enabled" ]; then
         echo -e " 🔁 ${CYAN}Авто-резолв в IP:${NC}  ${GREEN}ВКЛ${NC}"
     else
@@ -199,8 +199,8 @@ show_main_menu() {
 
     echo -e ""
     echo -e "${CYAN}------------------------------------------------${NC}"
-    echo -e " ${GREEN}1.${NC} ➕ Добавить домен в WARP"
-    echo -e " ${RED}2.${NC} ➖ Удалить домен из WARP"
+    echo -e " ${GREEN}1.${NC} ➕ Добавить домен в WARPER"
+    echo -e " ${RED}2.${NC} ➖ Удалить домен из WARPER"
     echo -e " ${YELLOW}3.${NC} 📋 Посмотреть список доменов"
     echo -e " ${CYAN}4.${NC} ✏️  Редактировать список (nano)"
     echo -e " ${CYAN}5.${NC} 🔧 Применить изменения / Синхронизация / Перезапуск Kresd"
@@ -344,7 +344,7 @@ run_main_menu() {
             # ── Показать список доменов ───────────────────────────────────
             3)
                 rebuild_master_file
-                echo -e "\n${CYAN}--- Домены в WARP ---${NC}"
+                echo -e "\n${CYAN}--- Домены в WARPER ---${NC}"
                 if [ -s "$MASTER_FILE" ]; then
                     cat "$MASTER_FILE"
                 else
