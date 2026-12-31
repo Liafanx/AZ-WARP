@@ -23,6 +23,9 @@ FullVPN-клиенты → kresd@2 → всё → встроенный WARP Anti
 | warper.conf | /root/warper/ | Настройки (подсеть, TUN IP) |
 | slave_mode.conf | /root/warper/ | Текущий режим и параметры Slave |
 | outbound.json | /root/warper/ | Подключение режимов VLESS / Hysteria2 / OpenVPN (0600) |
+| exits.json | /root/warper/ | Конфигурация дополнительных выходов (multi-outbound, 0600) |
+| exits/\<id\>/ | /root/warper/exits/ | Отдельные `domains.txt` и `ip-ranges.txt` каждого доп. выхода |
+| rules/ | /var/lib/sing-box/rules/ | Локальные `rule_set` v3 для дополнительных выходов sing-box |
 | wg_mode.conf | /root/warper/ | Параметры WG-соединения |
 | ip-ranges.txt | /root/warper/ | Желаемые CIDR (редактируется пользователем) |
 | ip-ranges.applied | /root/warper/ |Последнее применённое состояние |
@@ -43,7 +46,9 @@ FullVPN-клиенты → kresd@2 → всё → встроенный WARP Anti
 - `lib/warp-keys.sh` – работа с WARP-ключами
 - `lib/wg.sh` – WireGuard
 - `lib/outbound.sh` – режимы VLESS / Hysteria2 / OpenVPN
-- `lib/outbound-parse.py` – разбор ссылок `vless://`, `hy2://`, `ss://` и `.ovpn` в объект sing-box
+- `lib/outbound-parse.py` – разбор ссылок `vless://`, `hy2://`, `ss://`, `.ovpn`, WG и WARP в объект sing-box
+- `lib/exits.sh` – транзакционное управление дополнительными выходами (multi-outbound)
+- `lib/config-build.py` – единый генератор `/etc/sing-box/config.json`, локальных `rule_set` v3, проверки пересечений и `exit test`
 - `lib/ip-routes.sh` – маршрутизация IP-подсетей (CIDR)
 - `lib/diagnostics.sh` – проверки, `doctor`, `status`
 - `lib/update.sh` – безопасное обновление
@@ -53,6 +58,7 @@ FullVPN-клиенты → kresd@2 → всё → встроенный WARP Anti
 - `menus/settings.sh` – меню настроек
 - `menus/singbox-menu.sh` – меню управления sing-box
 - `menus/ip-menu.sh` – меню управления IP-подсетями
+- `menus/exits-menu.sh` – меню дополнительных выходов (multi-outbound)
 
 ## Маршрутизация по IP-подсетям
 
@@ -119,6 +125,23 @@ kresd@1/ip route → fake-ip → singbox-tun → resolve → OpenVPN endpoint �
 kresd@1/ip route → fake-ip → singbox-tun → WireGuard endpoint → WG-сервер
 ```
 
+## Дополнительные выходы (multi-outbound)
+
+```
+kresd@1 / ip route → singbox-tun → route.rules (в порядке приоритета 1..N):
+                                     ├── rule_set exit-<id1> → [resolve →] exit-<id1>
+                                     ├── rule_set exit-<id2> → [resolve →] exit-<id2>
+                                     └── остальной трафик    → основной выход (default)
+```
+
+`kresd` и `ip-routes.sh` получают объединённый список доменов и CIDR основного
+и всех включённых дополнительных выходов, а разделение по конкретным туннелям
+происходит внутри одного процесса `sing-box` через локальные `rule_set` v3 в
+`/var/lib/sing-box/rules/`. У каждого L3-выхода (`warp`, `wg`, `openvpn`)
+создаётся свой DNS-сервер `dns-exit-<id>` с `detour` на этот выход и правило
+`action: resolve`. Прокси-выходы (`vless`, `hy2`, `ss`) получают домен без
+локального резолва.
+
 ### Интеграция с AntiZapret
 
 ```
@@ -127,6 +150,10 @@ kresd@1/ip route → fake-ip → singbox-tun → WireGuard endpoint → WG-се�
 2. `parse.sh` читает `config/*include-ips.txt` — файл подхватывается автоматически
 3. CIDR попадают в `result/route-ips.txt` → клиенты получают маршруты
 4. CIDR попадают в `result/forward-ips.txt` → ipset `antizapret-forward` обновляется штатно
+
+Хуки восстановления состояния:
+- `/root/antizapret/custom-doall.sh` — вызывает `warper resync` после ночного `doall.sh`
+- `/root/antizapret/custom-up.sh`    — вызывает `warper resync` после перезапуска `up.sh` (если `sing-box` уже активен)
 ```
 
 ## WARPERSLAVE

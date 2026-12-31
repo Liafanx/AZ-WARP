@@ -32,13 +32,14 @@ warper resync -v     # восстановить состояние вручну�
    После смены клиентам нужно переподключиться — им пушится маршрут
    фейковой подсети.
 
-2. **Ночная пересборка правил AntiZapret.** `antizapret-update.timer`
-   пересобирает ipset `antizapret-forward` и правила `FORWARD`. Начиная с
-   1.5.0 состояние восстанавливает `warper resync`: таймер раз в 10 минут
-   плюс хук в `/root/antizapret/custom-doall.sh`. Проверить:
+2. **Ночная пересборка правил и перезапуск AntiZapret.** `antizapret-update.timer`
+   и `up.sh` пересобирают ipset `antizapret-forward`, правила `FORWARD` и таблицы
+   WARP. Состояние автоматически восстанавливает `warper resync`: таймер раз в
+   10 минут плюс хуки в `/root/antizapret/custom-doall.sh` и
+   `/root/antizapret/custom-up.sh`. Проверить:
    ```bash
    systemctl status warper-resync.timer
-   grep WARPER /root/antizapret/custom-doall.sh
+   grep WARPER /root/antizapret/custom-doall.sh /root/antizapret/custom-up.sh
    ```
 
 ### Домены не работают после обновления sing-box до 1.14
