@@ -140,11 +140,11 @@ def version() -> WarperResult:
     Установленная версия sing-box.
 
     Returns:
-        WarperResult, где message и data — строка версии (например "1.14.1").
+        WarperResult, где message и data — строка версии (например "1.14.12").
 
     Example:
         >>> version()
-        WarperResult(OK, '1.14.1')
+        WarperResult(OK, '1.14.12')
     """
     result = run_warper("singbox", "version")
     if result.ok:
@@ -160,7 +160,7 @@ def upgrade(target: str | None = None, timeout: int = 300) -> WarperResult:
     Конфиг проверяется до рестарта: при ошибке службы не трогаются.
 
     Args:
-        target: Версия (например "1.14.1"). По умолчанию — версия из установщика.
+        target: Версия (например "1.14.12"). По умолчанию — версия из установщика.
         timeout: Таймаут в секундах.
 
     Returns:

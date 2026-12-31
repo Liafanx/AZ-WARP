@@ -3,7 +3,7 @@
 set -uo pipefail
 
 REPO_URL="https://raw.githubusercontent.com/Liafanx/AZ-WARP/dev"
-SB_VERSION="1.14.1"
+SB_VERSION="1.14.12"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

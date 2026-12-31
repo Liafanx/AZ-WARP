@@ -575,7 +575,7 @@ warper singbox start|stop|restart
 warper singbox enable|disable   # автозагрузка
 warper singbox version          # установленная версия
 warper singbox upgrade          # обновить до версии из установщика
-warper singbox upgrade 1.14.1   # до конкретной версии
+warper singbox upgrade 1.14.12   # до конкретной версии
 warper logs                     # последние 100 строк лога
 warper logs 500                 # последние 500
 ```
