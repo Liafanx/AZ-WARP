@@ -1252,7 +1252,7 @@ chmod 755 "$WARPER_DIR/lib/config-build.py"
 # Скачиваем Python API
 echo -e " - ${CYAN}Скачивание Python API...${NC}"
 mkdir -p "$WARPER_DIR/py/warper_api"
-for _pyfile in __init__ _result _runner domains ip_ranges catalog singbox settings traffic status updates web; do
+for _pyfile in __init__ _result _runner domains ip_ranges catalog exits singbox settings traffic status updates web; do
     download_file "$REPO_URL/py/warper_api/${_pyfile}.py" \
         "$WARPER_DIR/py/warper_api/${_pyfile}.py" \
         "py/warper_api/${_pyfile}.py" || exit 1

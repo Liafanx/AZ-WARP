@@ -180,7 +180,12 @@ def _result_partial(ok, message, refresh_target=None):
         "showToast": {"message": safe_msg, "category": category}
     }
     if ok and refresh_target:
-        triggers[refresh_target] = True
+        if isinstance(refresh_target, (list, tuple)):
+            for tgt in refresh_target:
+                if tgt:
+                    triggers[tgt] = True
+        else:
+            triggers[refresh_target] = True
 
     # ensure_ascii=True - ВАЖНО, иначе кириллица ломает HTTP заголовок
     header_value = _json.dumps(triggers, ensure_ascii=True)
@@ -375,6 +380,19 @@ def traffic_page():
 @login_required
 def catalog_page():
     return render_template("catalog.html")
+
+
+@app.route("/exits")
+@login_required
+def exits_page():
+    status = api.get_status()
+    return render_template(
+        "exits.html",
+        status=status,
+        warp_keys=api.list_warp_keys(),
+        wg_configs=api.list_wg_configs(),
+        ovpn_configs=api.list_ovpn_configs(),
+    )
 
 # ===== HTMX: статус =====
 
@@ -598,6 +616,289 @@ def htmx_ip_ranges_file_save():
     text = request.form.get("content", "")
     ok, msg = api.save_ip_ranges_content(text)
     return _result_partial(ok, msg, "refreshIpRanges")
+
+
+# ===== HTMX: Дополнительные выходы (multi-outbound) =====
+
+def _extract_exit_source_from_request(proto: str):
+    """Разбирает источник подключения из формы/загруженного файла для add/update."""
+    import re as _re
+
+    def _clean_link(raw: str) -> str:
+        raw = raw.strip()
+        m = _re.search(r"((?:ss|vless|hy2|hysteria2)://[^\"'\s]+)", raw)
+        return m.group(1) if m else raw
+
+    username = None
+    password = None
+    port = None
+    source = ""
+
+    if proto in ("vless", "hy2"):
+        source = _clean_link(request.form.get("link", ""))
+        if not source:
+            return False, "Вставьте ссылку подключения", "", None, None, None
+        return True, "", source, None, None, None
+
+    if proto in ("ss", "slave"):
+        link = _clean_link(request.form.get("ss_link", ""))
+        if link.startswith("ss://"):
+            return True, "", link, None, None, None
+        srv = request.form.get("ss_server", "").strip()
+        ss_port = request.form.get("ss_port", "").strip() or "8444"
+        ss_pass = request.form.get("ss_password", "")
+        if not srv:
+            return False, "Укажите ссылку ss:// или адрес сервера", "", None, None, None
+        if not ss_pass:
+            return False, "Укажите ключ Shadowsocks", "", None, None, None
+        return True, "", srv, None, ss_pass, ss_port
+
+    if proto == "wg":
+        f = request.files.get("wg_file")
+        if f and f.filename:
+            try:
+                content = f.read().decode("utf-8")
+            except UnicodeDecodeError:
+                return False, "WG-файл не является текстовым", "", None, None, None
+            ok, msg, path = api.upload_wg_config(f.filename, content)
+            if not ok:
+                return False, msg, "", None, None, None
+            source = path
+        else:
+            source = request.form.get("wg_conf_path", "").strip()
+        if not source:
+            return False, "Выберите или загрузите .conf файл WireGuard", "", None, None, None
+        return True, "", source, None, None, None
+
+    if proto == "openvpn":
+        f = request.files.get("ovpn_file")
+        if f and f.filename:
+            try:
+                content = f.read().decode("utf-8")
+            except UnicodeDecodeError:
+                return False, "Файл .ovpn не является текстовым", "", None, None, None
+            ok, msg, path = api.upload_ovpn_config(f.filename, content)
+            if not ok:
+                return False, msg, "", None, None, None
+            source = path
+        else:
+            source = request.form.get("ovpn_conf_path", "").strip()
+        if not source:
+            return False, "Выберите или загрузите файл .ovpn", "", None, None, None
+        username = request.form.get("ovpn_username", "").strip() or None
+        password = request.form.get("ovpn_password", "") or None
+        return True, "", source, username, password, None
+
+    if proto == "warp":
+        f = request.files.get("warp_file")
+        if f and f.filename:
+            try:
+                content = f.read().decode("utf-8")
+            except UnicodeDecodeError:
+                return False, "WARP-файл не является текстовым", "", None, None, None
+            ok, msg, path = api.upload_warp_config(f.filename, content)
+            if not ok:
+                return False, msg, "", None, None, None
+            source = path
+        else:
+            source = request.form.get("warp_source", "").strip()
+        if not source:
+            return False, "Выберите источник WARP-конфига или загрузите .conf", "", None, None, None
+        return True, "", source, None, None, None
+
+    return False, f"Неизвестный протокол: {proto}", "", None, None, None
+
+
+@app.route("/htmx/exits/list")
+@login_required
+def htmx_exits_list():
+    exits = api.list_exits()
+    conflicts = api.get_exit_conflicts()
+    status = api.get_status()
+    return render_template(
+        "partials/exits_list.html",
+        exits=exits,
+        conflicts=conflicts,
+        status=status,
+    )
+
+
+@app.route("/htmx/exits/add", methods=["POST"])
+@login_required
+def htmx_exit_add():
+    exit_id = request.form.get("exit_id", "").strip().lower()
+    proto = request.form.get("protocol", "").strip().lower()
+    if not exit_id:
+        return _result_partial(False, "Укажите ID выхода")
+    ok_src, err_src, source, user, pw, port = _extract_exit_source_from_request(proto)
+    if not ok_src:
+        return _result_partial(False, err_src)
+
+    name = request.form.get("name", "").strip() or None
+    dns = request.form.get("dns", "").strip() or None
+    dns_tr = request.form.get("dns_transport", "").strip().lower() or None
+    mtu = request.form.get("mtu", "").strip() or None
+    if "enabled" in request.form:
+        disabled = "1" not in request.form.getlist("enabled")
+    elif request.form.get("enabled_present") == "1":
+        disabled = True
+    else:
+        disabled = request.form.get("disabled", "0") == "1"
+
+    ok, msg = api.add_exit(
+        exit_id,
+        proto,
+        source,
+        name=name,
+        dns=dns,
+        dns_transport=dns_tr,
+        mtu=mtu,
+        username=user,
+        password=pw,
+        port=port,
+        disabled=disabled,
+    )
+    return _result_partial(ok, msg, "refreshExits")
+
+
+@app.route("/htmx/exits/<exit_id>/detail")
+@login_required
+def htmx_exit_detail(exit_id):
+    info = api.get_exit(exit_id)
+    if not info:
+        return '<div class="p-6 text-red-300 text-sm">Выход не найден</div>', 404
+    return render_template(
+        "partials/exit_detail.html",
+        ex=info,
+        domains_text=api.get_exit_domains_text(exit_id),
+        ips_text=api.get_exit_ips_text(exit_id),
+        installed_catalogs=api.catalog_get_installed(),
+        warp_keys=api.list_warp_keys(),
+        wg_configs=api.list_wg_configs(),
+        ovpn_configs=api.list_ovpn_configs(),
+        status=api.get_status(),
+    )
+
+
+@app.route("/htmx/exits/<exit_id>/update", methods=["POST"])
+@login_required
+def htmx_exit_update(exit_id):
+    kwargs = {}
+    if "name" in request.form:
+        name = request.form.get("name", "").strip()
+        if name:
+            kwargs["name"] = name
+    if "dns" in request.form:
+        kwargs["dns"] = request.form.get("dns", "").strip()
+    if "dns_transport" in request.form:
+        kwargs["dns_transport"] = request.form.get("dns_transport", "").strip().lower()
+    if "mtu" in request.form:
+        kwargs["mtu"] = request.form.get("mtu", "").strip()
+
+    if request.form.get("replace_source") == "1":
+        proto = request.form.get("protocol", "").strip().lower()
+        ok_src, err_src, source, user, pw, port = _extract_exit_source_from_request(proto)
+        if not ok_src:
+            return _result_partial(False, err_src)
+        kwargs["protocol"] = proto
+        kwargs["source"] = source
+        if user is not None:
+            kwargs["username"] = user
+        if pw is not None:
+            kwargs["password"] = pw
+        if port is not None:
+            kwargs["port"] = port
+
+    ok, msg = api.update_exit(exit_id, **kwargs)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/remove", methods=["POST"])
+@login_required
+def htmx_exit_remove(exit_id):
+    keep_files = request.form.get("keep_files", "0") == "1"
+    ok, msg = api.remove_exit(exit_id, keep_files=keep_files)
+    return _result_partial(ok, msg, "refreshExits")
+
+
+@app.route("/htmx/exits/<exit_id>/toggle", methods=["POST"])
+@login_required
+def htmx_exit_toggle(exit_id):
+    enable = request.form.get("enable", "0") == "1"
+    ok, msg = api.toggle_exit(exit_id, enable)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/move", methods=["POST"])
+@login_required
+def htmx_exit_move(exit_id):
+    try:
+        position = int(request.form.get("position", "0"))
+    except ValueError:
+        return _result_partial(False, "Некорректная позиция")
+    ok, msg = api.move_exit(exit_id, position)
+    return _result_partial(ok, msg, "refreshExits")
+
+
+@app.route("/htmx/exits/<exit_id>/list-toggle", methods=["POST"])
+@login_required
+def htmx_exit_list_toggle(exit_id):
+    list_name = request.form.get("list", "").strip().lower()
+    enable = request.form.get("enable", "0") == "1"
+    ok, msg = api.toggle_exit_list(exit_id, list_name, enable)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/catalog-toggle", methods=["POST"])
+@login_required
+def htmx_exit_catalog_toggle(exit_id):
+    cname = request.form.get("catalog", "").strip()
+    enable = request.form.get("enable", "0") == "1"
+    ok, msg = api.toggle_exit_catalog(exit_id, cname, enable)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/domains-content")
+@login_required
+def htmx_exit_domains_content(exit_id):
+    text = api.get_exit_domains_text(exit_id)
+    return text, 200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+    }
+
+
+@app.route("/htmx/exits/<exit_id>/domains-save", methods=["POST"])
+@login_required
+def htmx_exit_domains_save(exit_id):
+    text = request.form.get("content", "")
+    ok, msg = api.save_exit_domains_text(exit_id, text)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/ips-content")
+@login_required
+def htmx_exit_ips_content(exit_id):
+    text = api.get_exit_ips_text(exit_id)
+    return text, 200, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+    }
+
+
+@app.route("/htmx/exits/<exit_id>/ips-save", methods=["POST"])
+@login_required
+def htmx_exit_ips_save(exit_id):
+    text = request.form.get("content", "")
+    ok, msg = api.save_exit_ips_text(exit_id, text)
+    return _result_partial(ok, msg, ["refreshExits", "refreshExitDetail"])
+
+
+@app.route("/htmx/exits/<exit_id>/test", methods=["POST"])
+@login_required
+def htmx_exit_test(exit_id):
+    res = api.test_exit(exit_id)
+    return render_template("partials/exit_test_result.html", res=res)
 
 
 # ===== HTMX: sing-box =====

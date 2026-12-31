@@ -6,6 +6,7 @@ py/warper_api/_result.py
 py/warper_api/_runner.py
 py/warper_api/catalog.py
 py/warper_api/domains.py
+py/warper_api/exits.py
 py/warper_api/ip_ranges.py
 py/warper_api/settings.py
 py/warper_api/singbox.py
@@ -25,6 +26,7 @@ web/templates/catalog.html
 web/templates/dashboard.html
 web/templates/diagnostics.html
 web/templates/domains.html
+web/templates/exits.html
 web/templates/ip_ranges.html
 web/templates/login.html
 web/templates/logs.html
@@ -33,6 +35,9 @@ web/templates/partials/catalog_preview.html
 web/templates/partials/catalog_search_results.html
 web/templates/partials/doctor_results.html
 web/templates/partials/domains_list.html
+web/templates/partials/exit_detail.html
+web/templates/partials/exit_test_result.html
+web/templates/partials/exits_list.html
 web/templates/partials/ip_ranges_list.html
 web/templates/partials/logs_content.html
 web/templates/partials/singbox_status.html

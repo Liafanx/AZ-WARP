@@ -21,6 +21,7 @@ update_incomplete() {
     [ -f "$WARPER_DIR/lib/outbound-parse.py" ] || return 0
     [ -f "$WARPER_DIR/lib/config-build.py" ] || return 0
     [ -f "$WARPER_DIR/menus/exits-menu.sh" ] || return 0
+    [ -f "$WARPER_DIR/py/warper_api/exits.py" ] || return 0
     [ -f "$WARPER_DIR/py/warper_api/web.py" ] || return 0
     [ -f /etc/systemd/system/warper-resync.timer ] || return 0
     return 1
@@ -202,7 +203,7 @@ update_warper() {
 
     # Python API (добавлено в 1.4.0)
     mkdir -p "$tmpdir/py/warper_api"
-    for _pyfile in __init__ _result _runner domains ip_ranges catalog singbox settings traffic status updates web; do
+    for _pyfile in __init__ _result _runner domains ip_ranges catalog exits singbox settings traffic status updates web; do
         download_file_safe "$REPO_URL/py/warper_api/${_pyfile}.py" \
             "$tmpdir/py/warper_api/${_pyfile}.py" \
             "py/warper_api/${_pyfile}.py" || { rm -rf "$tmpdir" "$backupdir"; return 1; }

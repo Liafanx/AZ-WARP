@@ -54,6 +54,7 @@ systemd timer (5 мин)
 - Поиск идёт по кэшированному списку категорий.
 - Предпросмотр показывает итоговые домены после обработки `include:` и оптимизации.
 - Добавление выполняется через SSE-прогресс, так как некоторые категории могут включать зависимые списки.
+- **Дополнительные выходы (multi-outbound)**: страница «Доп. выходы» (`/exits`) позволяет добавлять и управлять несколькими выходами (VLESS, Hysteria2, Shadowsocks/Slave, WireGuard, OpenVPN, WARP) с загрузкой `.conf`/`.ovpn`, приоритетом правил, редакторами доменов/CIDR для каждого выхода, привязкой списков/каталогов, показом пересечений и проверкой реальной связности.
 
 ---
 
@@ -118,6 +119,7 @@ warper
 │   ├── login.html
 │   ├── dashboard.html
 │   ├── domains.html
+│   ├── exits.html
 │   ├── ip_ranges.html
 │   ├── singbox.html
 │   ├── logs.html
@@ -128,6 +130,9 @@ warper
 │   └── partials/             # HTMX-фрагменты
 │       ├── status_summary.html
 │       ├── domains_list.html
+│       ├── exits_list.html
+│       ├── exit_detail.html
+│       ├── exit_test_result.html
 │       ├── ip_ranges_list.html
 │       ├── logs_content.html
 │       ├── doctor_results.html

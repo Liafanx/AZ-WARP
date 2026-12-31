@@ -146,6 +146,7 @@ function initEventHandlers() {
     document.body.addEventListener('refreshSingbox', function() { smartReload('refreshSingbox'); });
     document.body.addEventListener('refreshDomains', function() { smartReload('refreshDomains'); });
     document.body.addEventListener('refreshIpRanges', function() { smartReload('refreshIpRanges'); });
+    document.body.addEventListener('refreshExits', function() { smartReload('refreshExits'); });
 
 
     // Редирект с задержкой (для случаев когда нужно показать toast перед редиректом)
