@@ -1524,7 +1524,7 @@ _cli_exit_conflicts() {
 }
 
 _cli_exit_test() {
-    local id="" url="https://api.ipify.org" timeout="12" as_json=0
+    local id="" url="https://api.ipify.org" timeout="15" as_json=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --url)

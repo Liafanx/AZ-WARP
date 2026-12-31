@@ -502,12 +502,14 @@ build_singbox_config_unified || exit 1
 mtu_val=$(get_mtu)
 [ "$mtu_val" = "1420" ] || {{ echo "WRONG MTU: $mtu_val" >&2; exit 1; }}
 
-# Verify sync_domains + domains_in_sync + cache invalidation
-sync_domains || exit 1
+# Verify sync_domains + domains_in_sync + cache invalidation (including dot vs letter sort under UTF-8 locale)
+exits_apply_mutation none add-domain --id wg_extra --domain ai.google.dev >/dev/null || exit 1
+exits_apply_mutation none add-domain --id wg_extra --domain aicode.clients6.google.com >/dev/null || exit 1
+LC_ALL=en_US.UTF-8 sync_domains || exit 1
 grep -qxF "default-only.example.com" "$ACTIVE_FILE" || exit 1
 grep -qxF "extra-wg.example.com" "$ACTIVE_FILE" || exit 1
-domains_in_sync || exit 1
-domains_in_sync_cached || exit 1
+LC_ALL=en_US.UTF-8 domains_in_sync || exit 1
+LC_ALL=en_US.UTF-8 domains_in_sync_cached || exit 1
 
 # Add another domain -> cache must detect out-of-sync!
 sleep 1

@@ -26,7 +26,7 @@ extract_user_domains() {
         [ -z "$trimmed" ] && continue
         [[ "$trimmed" == \#* ]] && continue
         validate_domain "$trimmed" 2>/dev/null || true
-    done | sort -u
+    done | LC_ALL=C sort -u
 }
 
 # Извлекает пользовательский блок "как есть" — со всеми комментариями
@@ -269,7 +269,7 @@ filter_valid_domains_file() {
         for (i = 1; i <= n; i++)
             if (l[i] == "" || length(l[i]) > 63 || l[i] ~ /^-|-$/) next
         print d
-    }' "$input" | sort -u > "$output"
+    }' "$input" | LC_ALL=C sort -u > "$output"
 }
 
 # Собирает итоговый список всех активных доменов (default + включённые доп. выходы)

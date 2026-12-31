@@ -844,7 +844,7 @@ class WarperAPI:
         self,
         exit_id: str,
         url: str = "https://api.ipify.org",
-        timeout: int = 12,
+        timeout: int = 15,
     ) -> WarperResult:
         """Проверить реальную связность выхода через изолированный sing-box."""
         return exits.test_exit(exit_id, url=url, timeout=timeout)

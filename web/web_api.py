@@ -533,7 +533,7 @@ def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[
     return _to_tuple(res)
 
 
-def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 12) -> dict[str, Any]:
+def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
     res = _api.test_exit(exit_id, url=url, timeout=timeout)
     if isinstance(res.data, dict):
         return res.data
@@ -754,7 +754,7 @@ def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[
     return _to_tuple(res)
 
 
-def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 12) -> dict[str, Any]:
+def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
     res = _api.test_exit(exit_id, url=url, timeout=timeout)
     if isinstance(res.data, dict):
         return res.data

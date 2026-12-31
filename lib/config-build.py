@@ -1007,55 +1007,94 @@ def cmd_test(args: argparse.Namespace) -> int:
             print()
             return 1
 
-        conn_timeout = min(timeout, 10)
-        curl_cmd = [
-            curl_bin, "-sS",
-            "--max-time", str(timeout),
-            "--connect-timeout", str(conn_timeout),
-            "--proxy", f"socks5h://127.0.0.1:{port}",
-            "-w", "\n%{http_code}\n%{time_total}",
-            url,
-        ]
-        res = subprocess.run(curl_cmd, capture_output=True, text=True)
+        deadline = time.monotonic() + float(timeout)
+        last_err_parts: list[str] = []
+        last_http_code: int | None = None
+        last_latency_ms: int | None = None
 
-        lines = res.stdout.splitlines()
-        http_code: int | None = None
-        latency_ms: int | None = None
-        body = ""
-        if len(lines) >= 2:
-            try:
-                http_code = int(lines[-2].strip())
-            except ValueError:
-                http_code = None
-            try:
-                latency_ms = int(round(float(lines[-1].strip().replace(",", ".")) * 1000))
-            except ValueError:
-                latency_ms = None
-            body = "\n".join(lines[:-2]).strip()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining < 1.0:
+                break
+            req_timeout = max(2, int(round(remaining)))
+            conn_timeout = min(req_timeout, 10)
+            curl_cmd = [
+                curl_bin, "-sS",
+                "--max-time", str(req_timeout),
+                "--connect-timeout", str(conn_timeout),
+                "--proxy", f"socks5h://127.0.0.1:{port}",
+                "-w", "\n%{http_code}\n%{time_total}",
+                url,
+            ]
+            t0 = time.monotonic()
+            res = subprocess.run(curl_cmd, capture_output=True, text=True)
+            elapsed = time.monotonic() - t0
 
-        result_obj["http_code"] = http_code
-        result_obj["latency_ms"] = latency_ms
-
-        if res.returncode == 0 and http_code is not None and 200 <= http_code < 400:
-            result_obj["ok"] = True
-            if body:
-                first_tok = body.splitlines()[0].strip()
+            lines = res.stdout.splitlines()
+            http_code: int | None = None
+            latency_ms: int | None = None
+            body = ""
+            if len(lines) >= 2:
                 try:
-                    ipaddress.ip_address(first_tok)
-                    result_obj["ip"] = first_tok
+                    http_code = int(lines[-2].strip())
                 except ValueError:
-                    pass
-        else:
-            err_parts: list[str] = []
-            if res.stderr.strip():
-                err_parts.append(res.stderr.strip().splitlines()[-1])
-            elif http_code is not None:
-                err_parts.append(f"HTTP {http_code}")
+                    http_code = None
+                try:
+                    latency_ms = int(round(float(lines[-1].strip().replace(",", ".")) * 1000))
+                except ValueError:
+                    latency_ms = None
+                body = "\n".join(lines[:-2]).strip()
+
+            last_http_code = http_code
+            last_latency_ms = latency_ms
+
+            if res.returncode == 0 and http_code is not None and 200 <= http_code < 400:
+                result_obj["ok"] = True
+                if body:
+                    first_tok = body.splitlines()[0].strip()
+                    try:
+                        ipaddress.ip_address(first_tok)
+                        result_obj["ip"] = first_tok
+                    except ValueError:
+                        pass
+                break
+
+            sb_last_line = ""
             if log_path.is_file():
-                sb_lines = [ln.strip() for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+                sb_lines = [
+                    ln.strip()
+                    for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if ln.strip()
+                ]
                 if sb_lines:
-                    err_parts.append(sb_lines[-1])
-            result_obj["error"] = ("; ".join(err_parts) or "нет ответа через выход")[:400]
+                    sb_last_line = sb_lines[-1]
+
+            last_err_parts = []
+            if res.stderr.strip():
+                last_err_parts.append(res.stderr.strip().splitlines()[-1])
+            elif http_code is not None:
+                last_err_parts.append(f"HTTP {http_code}")
+            if sb_last_line:
+                last_err_parts.append(sb_last_line)
+
+            # L3-туннели (OpenVPN/WireGuard/WARP) открывают mixed-порт до завершения
+            # TLS/handshake — при «endpoint is not ready yet» ждём и повторяем попытку.
+            not_ready = "endpoint is not ready" in sb_last_line.lower()
+            can_retry = (
+                kind == "endpoint"
+                and proc.poll() is None
+                and (not_ready or elapsed < 2.0)
+                and (deadline - time.monotonic()) > 1.5
+            )
+            if can_retry:
+                time.sleep(0.6)
+                continue
+            break
+
+        result_obj["http_code"] = last_http_code
+        result_obj["latency_ms"] = last_latency_ms
+        if not result_obj["ok"]:
+            result_obj["error"] = ("; ".join(last_err_parts) or "нет ответа через выход")[:400]
     finally:
         if proc is not None:
             try:
@@ -1476,7 +1515,7 @@ def build_parser() -> argparse.ArgumentParser:
     pt = sub.add_parser("test")
     pt.add_argument("--id", required=True)
     pt.add_argument("--url", default="https://api.ipify.org")
-    pt.add_argument("--timeout", type=int, default=12)
+    pt.add_argument("--timeout", type=int, default=15)
     pt.add_argument("--dns-transport", default="tcp")
 
     ph = sub.add_parser("rules-hash")

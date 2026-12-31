@@ -128,7 +128,7 @@ def get_exit_conflicts() -> WarperResult:
 def test_exit(
     exit_id: str,
     url: str = "https://api.ipify.org",
-    timeout: int = 12,
+    timeout: int = 15,
 ) -> WarperResult:
     """
     Проверить реальную связность выхода через изолированный временный sing-box.

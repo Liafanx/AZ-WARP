@@ -379,7 +379,7 @@ OpenVPN, WARP) поверх основного (`default`). Секреты в о
 | `bind_exit_list(exit_id, list_name)` / `unbind_exit_list(exit_id, list_name)` | Привязать / отвязать встроенный список (`gemini` / `chatgpt`) |
 | `bind_exit_catalog(exit_id, catalog_name)` / `unbind_exit_catalog(exit_id, catalog_name)` | Привязать / отвязать каталог v2fly |
 | `get_exit_conflicts()` | Список пересечений доменов/CIDR между активными выходами (`data=list[dict]`) |
-| `test_exit(exit_id, url='https://api.ipify.org', timeout=12)` | Проверить связность через изолированный `sing-box` (`data=dict`: ok, ip, http_code, latency_ms, error) |
+| `test_exit(exit_id, url='https://api.ipify.org', timeout=15)` | Проверить связность через изолированный `sing-box` (`data=dict`: ok, ip, http_code, latency_ms, error) |
 
 ### Трафик
 
