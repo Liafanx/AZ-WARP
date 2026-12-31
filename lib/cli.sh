@@ -1746,18 +1746,20 @@ cli_resync() {
     return 0
 }
 
-# ===== ХУК В ANTIZAPRET =====
+# ===== ХУКИ В ANTIZAPRET =====
 
-AZ_CUSTOM_DOALL="/root/antizapret/custom-doall.sh"
+AZ_CUSTOM_DOALL="${AZ_CUSTOM_DOALL:-/root/antizapret/custom-doall.sh}"
+AZ_CUSTOM_UP="${AZ_CUSTOM_UP:-/root/antizapret/custom-up.sh}"
 
-# Прописывает вызов warper resync в custom-doall.sh — официальную точку
-# расширения AntiZapret. Нужно потому, что ночной doall.sh пересобирает
-# ipset antizapret-forward и правила FORWARD, затирая состояние WARPER.
+# Прописывает вызов warper resync в custom-doall.sh и custom-up.sh —
+# официальные точки расширения AntiZapret.
+# doall.sh и up.sh пересобирают ipset antizapret-forward и таблицы WARP,
+# затирая маршруты WARPER. В custom-up.sh добавлена проверка активности
+# sing-box, чтобы при загрузке (ExecStartPre=up.sh до старта sing-box)
+# не возникал deadlock в systemd.
 ensure_az_doall_hook() {
-    [ -f "$AZ_CUSTOM_DOALL" ] || return 0
-    grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null && return 0
-
-    cat >> "$AZ_CUSTOM_DOALL" <<'EOF'
+    if [ -f "$AZ_CUSTOM_DOALL" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null; then
+        cat >> "$AZ_CUSTOM_DOALL" <<'EOF'
 
 # --- WARPER ---
 # Восстанавливает состояние WARPER после пересборки правил AntiZapret
@@ -1766,15 +1768,32 @@ if [ -x /usr/local/bin/warper ]; then
 fi
 # --- END WARPER ---
 EOF
-    chmod +x "$AZ_CUSTOM_DOALL" 2>/dev/null || true
+        chmod +x "$AZ_CUSTOM_DOALL" 2>/dev/null || true
+    fi
+
+    if [ -f "$AZ_CUSTOM_UP" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_UP" 2>/dev/null; then
+        cat >> "$AZ_CUSTOM_UP" <<'EOF'
+
+# --- WARPER ---
+# Восстанавливает маршруты и ipset WARPER после запуска up.sh
+if [ -x /usr/local/bin/warper ] && systemctl is-active --quiet sing-box 2>/dev/null; then
+    WARPER_FROM_DOALL=1 /usr/local/bin/warper resync >/dev/null 2>&1 || true
+fi
+# --- END WARPER ---
+EOF
+        chmod +x "$AZ_CUSTOM_UP" 2>/dev/null || true
+    fi
     return 0
 }
 
-# Удаляет блок WARPER из custom-doall.sh (деинсталляция).
+# Удаляет блоки WARPER из custom-doall.sh и custom-up.sh (деинсталляция).
 remove_az_doall_hook() {
-    [ -f "$AZ_CUSTOM_DOALL" ] || return 0
-    grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null || return 0
-    sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$AZ_CUSTOM_DOALL"
+    local hook_file
+    for hook_file in "$AZ_CUSTOM_DOALL" "$AZ_CUSTOM_UP"; do
+        [ -f "$hook_file" ] || continue
+        grep -q "# --- WARPER ---" "$hook_file" 2>/dev/null || continue
+        sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$hook_file"
+    done
     return 0
 }
 

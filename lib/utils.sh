@@ -102,11 +102,52 @@ calculate_tun_ip() {
     echo "${base}.1/${mask}"
 }
 
+# Переводит IPv4-адрес в целое число (для проверки пересечения CIDR)
+_ipv4_to_int() {
+    local IFS=.
+    local -a o
+    read -r -a o <<< "$1"
+    [ "${#o[@]}" -eq 4 ] || return 1
+    local p
+    for p in "${o[@]}"; do
+        [[ "$p" =~ ^[0-9]{1,3}$ ]] || return 1
+        (( 10#$p <= 255 )) || return 1
+    done
+    echo $(( (10#${o[0]} << 24) + (10#${o[1]} << 16) + (10#${o[2]} << 8) + 10#${o[3]} ))
+}
+
+# Проверяет, пересекаются ли две IPv4-подсети CIDR (возвращает 0 при пересечении)
+cidr_overlaps() {
+    local a="$1" b="$2"
+    [[ "$a" == */* && "$b" == */* ]] || return 1
+    local ip1="${a%/*}" m1="${a#*/}" ip2="${b%/*}" m2="${b#*/}"
+    [[ "$m1" =~ ^[0-9]+$ && "$m2" =~ ^[0-9]+$ ]] || return 1
+    (( m1 >= 0 && m1 <= 32 && m2 >= 0 && m2 <= 32 )) || return 1
+    local n1 n2 min_m shift
+    n1=$(_ipv4_to_int "$ip1") || return 1
+    n2=$(_ipv4_to_int "$ip2") || return 1
+    min_m=$(( m1 < m2 ? m1 : m2 ))
+    if (( min_m == 0 )); then return 0; fi
+    shift=$(( 32 - min_m ))
+    (( (n1 >> shift) == (n2 >> shift) ))
+}
+
 # Проверяет конфликт fake-подсети с существующими адресами,
-# маршрутами и Docker-сетями
+# маршрутами, подсетями AntiZapret и Docker-сетями
 subnet_conflicts() {
     local subnet="$1"
     local line iface route_net
+
+    if [ -f "${AZ_SETUP_FILE:-/root/antizapret/setup}" ] && \
+       declare -F detect_client_subnets >/dev/null 2>&1; then
+        detect_client_subnets
+        if [ -n "${ALL_CLIENT_NET:-}" ] && cidr_overlaps "$subnet" "$ALL_CLIENT_NET"; then
+            return 0
+        fi
+        if [ -n "${AZ_FAKE_NET:-}" ] && cidr_overlaps "$subnet" "$AZ_FAKE_NET"; then
+            return 0
+        fi
+    fi
 
     while IFS= read -r line; do
         iface=$(echo "$line" | awk '{print $2}')

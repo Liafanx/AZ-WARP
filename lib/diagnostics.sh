@@ -8,10 +8,10 @@
 
 # Читает значение параметра из /root/antizapret/setup.
 az_setup_value() {
-    local key="$1" setup_file="/root/antizapret/setup"
+    local key="$1" setup_file="${AZ_SETUP_FILE:-/root/antizapret/setup}"
     [ -f "$setup_file" ] || return 1
     grep -E "^${key}=" "$setup_file" 2>/dev/null \
-        | head -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]'
+        | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]'
 }
 
 # Режим WARP в AntiZapret: off | all | selective.
@@ -469,6 +469,18 @@ doctor() {
         "iptables -C FORWARD -o singbox-tun -j ACCEPT"
     check_item "iptables FORWARD -i singbox-tun" \
         "iptables -C FORWARD -i singbox-tun -j ACCEPT"
+
+    if [ "$(az_setup_value RESTRICT_FORWARD 2>/dev/null || true)" = "y" ] && \
+       ip link show singbox-tun >/dev/null 2>&1 && \
+       command -v ipset >/dev/null 2>&1 && \
+       ipset list -n antizapret-forward >/dev/null 2>&1; then
+        if ipset test antizapret-forward "$SUBNET" >/dev/null 2>&1; then
+            echo -e " ${GREEN}✔${NC} Подсеть $SUBNET разрешена в ipset antizapret-forward"
+        else
+            echo -e " ${RED}✘${NC} Подсеть $SUBNET отсутствует в antizapret-forward (RESTRICT_FORWARD=y). Исправить: warper resync"
+            failed=1
+        fi
+    fi
 
     if [ -f "$WGCF_DIR/wgcf-profile.conf" ]; then
         check_item "Права wgcf-profile.conf ограничены" \
