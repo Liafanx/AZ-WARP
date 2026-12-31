@@ -1640,7 +1640,9 @@ show_menu() {
     if [ -n "$(get_mtu)" ]; then
     echo -e " ${CYAN}8.${NC} ⚙️  Изменить MTU"
     fi
-    if [ "$SLAVE_MODE" != "direct" ]; then
+    if [ "$SLAVE_MODE" = "direct" ]; then
+    echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^}, для Direct не действует)"
+    else
     echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^})"
     fi
     echo -e " ${CYAN}D.${NC} 🩺 Диагностика"
@@ -1873,6 +1875,8 @@ while true; do
             _dns_new=tcp
             [ "$DNS_TRANSPORT" = "tcp" ] && _dns_new=udp
             echo -e "\n${CYAN}TCP надёжнее: UDP DNS через туннель выхода у части узлов теряется.${NC}"
+            [ "$SLAVE_MODE" = "direct" ] && \
+                echo -e "${YELLOW}Выход Direct резолвит DNS сам — настройка заработает при выходе через туннель.${NC}"
             read -r -e -p "Переключить на ${_dns_new^^}? [y/N]: " _ans
             [[ "$_ans" =~ ^[Yy]$ ]] && dns_cmd "$_dns_new"
             read -r -p "Нажмите Enter..."
