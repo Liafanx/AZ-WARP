@@ -26,7 +26,7 @@ extract_user_domains() {
         [ -z "$trimmed" ] && continue
         [[ "$trimmed" == \#* ]] && continue
         validate_domain "$trimmed" 2>/dev/null || true
-    done | sort -u
+    done | LC_ALL=C sort -u
 }
 
 # Извлекает пользовательский блок "как есть" — со всеми комментариями
@@ -269,25 +269,35 @@ filter_valid_domains_file() {
         for (i = 1; i <= n; i++)
             if (l[i] == "" || length(l[i]) > 63 || l[i] ~ /^-|-$/) next
         print d
-    }' "$input" | sort -u > "$output"
+    }' "$input" | LC_ALL=C sort -u > "$output"
 }
 
-# Синхронизирует domains.txt → warper-domains.txt (активный список для kresd)
+# Собирает итоговый список всех активных доменов (default + включённые доп. выходы)
+filter_all_active_domains_file() {
+    local output="$1"
+    if [ -f "${CONFIG_BUILDER:-}" ] && command -v python3 >/dev/null 2>&1 &&        declare -F exits_has_enabled >/dev/null 2>&1 && exits_has_enabled; then
+        python3 "$CONFIG_BUILDER" --warper-dir "$WARPER_DIR" domains > "$output"
+    else
+        filter_valid_domains_file "$MASTER_FILE" "$output"
+    fi
+}
+
+# Синхронизирует domains.txt (+ доп. выходы) → warper-domains.txt (активный список для kresd)
 sync_domains() {
     local tmp
     tmp=$(mktemp /tmp/warper_sync.XXXXXX)
-    filter_valid_domains_file "$MASTER_FILE" "$tmp"
+    filter_all_active_domains_file "$tmp"
     mv "$tmp" "$ACTIVE_FILE"
     chmod 644 "$ACTIVE_FILE"
 }
 
 # Проверяет: соответствует ли активный список (warper-domains.txt)
-# текущему содержимому domains.txt
+# текущему содержимому domains.txt и включённых доп. выходов
 domains_in_sync() {
     local tmp_master tmp_active
     tmp_master=$(mktemp /tmp/warper_master_compare.XXXXXX)
     tmp_active=$(mktemp /tmp/warper_active_compare.XXXXXX)
-    filter_valid_domains_file "$MASTER_FILE" "$tmp_master"
+    filter_all_active_domains_file "$tmp_master"
     if [ -f "$ACTIVE_FILE" ]; then
         filter_valid_domains_file "$ACTIVE_FILE" "$tmp_active"
     else
@@ -470,16 +480,19 @@ cli_disable_list() {
 
 domains_in_sync_cached() {
     local cache_file="$WARPER_DIR/.domains-sync.cache"
-    local master_mtime active_mtime
+    local master_mtime active_mtime exits_sig="v1:"
 
     master_mtime=$(stat -c %Y "$MASTER_FILE" 2>/dev/null || echo 0)
     active_mtime=$(stat -c %Y "$ACTIVE_FILE" 2>/dev/null || echo 0)
+    if declare -F exits_domains_mtime_sig >/dev/null 2>&1; then
+        exits_sig=$(exits_domains_mtime_sig)
+    fi
 
     if [ -f "$cache_file" ]; then
-        local cached_master cached_active cached_result
-        read -r cached_master cached_active cached_result < "$cache_file" 2>/dev/null || true
+        local cached_master cached_active cached_sig cached_result
+        read -r cached_master cached_active cached_sig cached_result < "$cache_file" 2>/dev/null || true
 
-        if [ "$cached_master" = "$master_mtime" ] && [ "$cached_active" = "$active_mtime" ]; then
+        if [ "$cached_master" = "$master_mtime" ] &&            [ "$cached_active" = "$active_mtime" ] &&            [ "$cached_sig" = "$exits_sig" ] &&            [[ "$cached_result" =~ ^[0-9]+$ ]]; then
             return "$cached_result"
         fi
     fi
@@ -487,6 +500,6 @@ domains_in_sync_cached() {
     domains_in_sync
     local result=$?
 
-    echo "$master_mtime $active_mtime $result" > "$cache_file" 2>/dev/null || true
+    echo "$master_mtime $active_mtime $exits_sig $result" > "$cache_file" 2>/dev/null || true
     return "$result"
 }

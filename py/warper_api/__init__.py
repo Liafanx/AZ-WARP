@@ -39,6 +39,10 @@ except ImportError:
     # Обновлятор 1.4.x не знает про web.py — до завершения обновления
     # (`warper update`) методы веб-панели недоступны, остальное работает
     web = None  # type: ignore[assignment]
+try:
+    from . import exits
+except ImportError:
+    exits = None  # type: ignore[assignment]
 
 __version__: str = read_version()
 
@@ -131,18 +135,19 @@ class WarperAPI:
 
     # ==================== Домены ====================
 
-    def add_domain(self, domain: str) -> WarperResult:
+    def add_domain(self, domain: str, exit_id: str | None = None) -> WarperResult:
         """
         Добавить домен в список маршрутизации.
 
         Args:
             domain: Доменное имя (например 'openai.com').
+            exit_id: ID доп. выхода (опционально; None/'default' — основной).
         """
-        return domains.add_domain(domain)
+        return domains.add_domain(domain, exit_id=exit_id)
 
-    def remove_domain(self, domain: str) -> WarperResult:
+    def remove_domain(self, domain: str, exit_id: str | None = None) -> WarperResult:
         """Удалить домен из списка маршрутизации."""
-        return domains.remove_domain(domain)
+        return domains.remove_domain(domain, exit_id=exit_id)
 
     def list_domains(self) -> WarperResult:
         """
@@ -161,18 +166,19 @@ class WarperAPI:
         """Синхронизировать домены и применить патч DNS."""
         return domains.sync_domains()
 
-    def enable_list(self, name: str) -> WarperResult:
+    def enable_list(self, name: str, exit_id: str | None = None) -> WarperResult:
         """
         Включить встроенный список доменов.
 
         Args:
             name: 'gemini' или 'chatgpt'.
+            exit_id: ID доп. выхода (опционально).
         """
-        return domains.enable_list(name)
+        return domains.enable_list(name, exit_id=exit_id)
 
-    def disable_list(self, name: str) -> WarperResult:
+    def disable_list(self, name: str, exit_id: str | None = None) -> WarperResult:
         """Выключить встроенный список доменов."""
-        return domains.disable_list(name)
+        return domains.disable_list(name, exit_id=exit_id)
 
     def patch_kresd(self) -> WarperResult:
         """Переприменить патч DNS (kresd)."""
@@ -198,18 +204,19 @@ class WarperAPI:
 
     # ==================== IP-подсети ====================
 
-    def add_ip_range(self, cidr: str) -> WarperResult:
+    def add_ip_range(self, cidr: str, exit_id: str | None = None) -> WarperResult:
         """
         Добавить IP-подсеть для маршрутизации.
 
         Args:
             cidr: Подсеть в формате A.B.C.D/M (например '91.108.4.0/22').
+            exit_id: ID доп. выхода (опционально).
         """
-        return ip_ranges.add_ip_range(cidr)
+        return ip_ranges.add_ip_range(cidr, exit_id=exit_id)
 
-    def remove_ip_range(self, cidr: str) -> WarperResult:
+    def remove_ip_range(self, cidr: str, exit_id: str | None = None) -> WarperResult:
         """Удалить IP-подсеть."""
-        return ip_ranges.remove_ip_range(cidr)
+        return ip_ranges.remove_ip_range(cidr, exit_id=exit_id)
 
     def sync_ip_ranges(self) -> WarperResult:
         """Синхронизировать IP-маршруты (файл → ядро)."""
@@ -688,3 +695,156 @@ class WarperAPI:
     def get_traffic_today(self) -> str:
         """Краткая строка трафика за сегодня: '↑ 1.2 GB ↓ 3.4 GB'."""
         return traffic.get_traffic_today()
+
+    # ==================== Дополнительные выходы (multi-outbound) ====================
+
+    def list_exits(self) -> WarperResult:
+        """Список всех дополнительных выходов в порядке приоритета (без секретов)."""
+        return exits.list_exits()
+
+    def get_exit(self, exit_id: str) -> WarperResult:
+        """Подробная информация о выходе без секретов."""
+        return exits.get_exit(exit_id)
+
+    def add_exit(
+        self,
+        exit_id: str,
+        protocol: str,
+        source: str,
+        *,
+        name: str | None = None,
+        dns: str | None = None,
+        dns_transport: str | None = None,
+        mtu: int | str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        port: int | str | None = None,
+        disabled: bool = False,
+    ) -> WarperResult:
+        """Добавить дополнительный выход (vless/hy2/ss/slave/wg/openvpn/warp)."""
+        return exits.add_exit(
+            exit_id,
+            protocol,
+            source,
+            name=name,
+            dns=dns,
+            dns_transport=dns_transport,
+            mtu=mtu,
+            username=username,
+            password=password,
+            port=port,
+            disabled=disabled,
+        )
+
+    def update_exit(
+        self,
+        exit_id: str,
+        *,
+        protocol: str | None = None,
+        source: str | None = None,
+        name: str | None = None,
+        dns: str | None = None,
+        dns_transport: str | None = None,
+        mtu: int | str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        port: int | str | None = None,
+    ) -> WarperResult:
+        """Обновить параметры и/или подключение существующего выхода."""
+        return exits.update_exit(
+            exit_id,
+            protocol=protocol,
+            source=source,
+            name=name,
+            dns=dns,
+            dns_transport=dns_transport,
+            mtu=mtu,
+            username=username,
+            password=password,
+            port=port,
+        )
+
+    def remove_exit(self, exit_id: str, keep_files: bool = False) -> WarperResult:
+        """Удалить дополнительный выход."""
+        return exits.remove_exit(exit_id, keep_files=keep_files)
+
+    def enable_exit(self, exit_id: str) -> WarperResult:
+        """Включить дополнительный выход."""
+        return exits.enable_exit(exit_id)
+
+    def disable_exit(self, exit_id: str) -> WarperResult:
+        """Выключить дополнительный выход."""
+        return exits.disable_exit(exit_id)
+
+    def move_exit(self, exit_id: str, position: int) -> WarperResult:
+        """Изменить приоритет выхода (позиция 1..N)."""
+        return exits.move_exit(exit_id, position)
+
+    def list_exit_domains(self, exit_id: str, include_all: bool = False) -> WarperResult:
+        """Список доменов выхода (своих или всех с учётом списков/каталогов)."""
+        return exits.list_exit_domains(exit_id, include_all=include_all)
+
+    def get_exit_domains_text(self, exit_id: str) -> WarperResult:
+        """Исходный текст exits/<id>/domains.txt для редактирования."""
+        return exits.get_exit_domains_text(exit_id)
+
+    def save_exit_domains_text(self, exit_id: str, text: str) -> WarperResult:
+        """Сохранить exits/<id>/domains.txt и применить изменения."""
+        return exits.save_exit_domains_text(exit_id, text)
+
+    def add_exit_domain(self, exit_id: str, domain: str) -> WarperResult:
+        """Добавить домен в конкретный выход."""
+        return exits.add_exit_domain(exit_id, domain)
+
+    def remove_exit_domain(self, exit_id: str, domain: str) -> WarperResult:
+        """Удалить домен из конкретного выхода."""
+        return exits.remove_exit_domain(exit_id, domain)
+
+    def list_exit_ips(self, exit_id: str) -> WarperResult:
+        """Список IPv4 CIDR конкретного выхода."""
+        return exits.list_exit_ips(exit_id)
+
+    def get_exit_ips_text(self, exit_id: str) -> WarperResult:
+        """Исходный текст exits/<id>/ip-ranges.txt для редактирования."""
+        return exits.get_exit_ips_text(exit_id)
+
+    def save_exit_ips_text(self, exit_id: str, text: str) -> WarperResult:
+        """Сохранить exits/<id>/ip-ranges.txt и применить маршруты."""
+        return exits.save_exit_ips_text(exit_id, text)
+
+    def add_exit_ip(self, exit_id: str, cidr: str) -> WarperResult:
+        """Добавить IPv4 CIDR в конкретный выход."""
+        return exits.add_exit_ip(exit_id, cidr)
+
+    def remove_exit_ip(self, exit_id: str, cidr: str) -> WarperResult:
+        """Удалить IPv4 CIDR из конкретного выхода."""
+        return exits.remove_exit_ip(exit_id, cidr)
+
+    def bind_exit_list(self, exit_id: str, list_name: str) -> WarperResult:
+        """Привязать встроенный список ('gemini' или 'chatgpt') к выходу."""
+        return exits.bind_exit_list(exit_id, list_name)
+
+    def unbind_exit_list(self, exit_id: str, list_name: str) -> WarperResult:
+        """Отвязать встроенный список от выхода."""
+        return exits.unbind_exit_list(exit_id, list_name)
+
+    def bind_exit_catalog(self, exit_id: str, catalog_name: str) -> WarperResult:
+        """Привязать каталог доменов v2fly к выходу."""
+        return exits.bind_exit_catalog(exit_id, catalog_name)
+
+    def unbind_exit_catalog(self, exit_id: str, catalog_name: str) -> WarperResult:
+        """Отвязать каталог доменов v2fly от выхода."""
+        return exits.unbind_exit_catalog(exit_id, catalog_name)
+
+    def get_exit_conflicts(self) -> WarperResult:
+        """Пересечения доменов и CIDR между активными выходами."""
+        return exits.get_exit_conflicts()
+
+    def test_exit(
+        self,
+        exit_id: str,
+        url: str = "https://api.ipify.org",
+        timeout: int = 15,
+    ) -> WarperResult:
+        """Проверить реальную связность выхода через изолированный sing-box."""
+        return exits.test_exit(exit_id, url=url, timeout=timeout)

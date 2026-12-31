@@ -8,10 +8,10 @@
 
 # Читает значение параметра из /root/antizapret/setup.
 az_setup_value() {
-    local key="$1" setup_file="/root/antizapret/setup"
+    local key="$1" setup_file="${AZ_SETUP_FILE:-/root/antizapret/setup}"
     [ -f "$setup_file" ] || return 1
     grep -E "^${key}=" "$setup_file" 2>/dev/null \
-        | head -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]'
+        | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]'
 }
 
 # Режим WARP в AntiZapret: off | all | selective.
@@ -112,6 +112,9 @@ prompt_apply() {
     read -r -e -p "Выбор [Y/n] (по умолчанию Y): " apply_choice
     if [[ -z "$apply_choice" || "$apply_choice" == "Y" || "$apply_choice" == "y" ]]; then
         if patch_kresd > /dev/null 2>&1; then
+            if declare -F exits_sync_runtime >/dev/null 2>&1; then
+                exits_sync_runtime >/dev/null 2>&1 || true
+            fi
             echo -e "${GREEN}Изменения успешно применены!${NC}"
         else
             echo -e "${RED}Не удалось применить изменения к DNS.${NC}"
@@ -279,6 +282,14 @@ status_cmd() {
     echo "WARP rules from up.sh: $warp_rules_stat"
     echo "outbound mode: $CURRENT_OUTBOUND_MODE"
     echo "outbound: $(outbound_mode_label)"
+    if declare -F exits_count >/dev/null 2>&1; then
+        local _ex_total _ex_en
+        _ex_total=$(exits_count)
+        if [ "$_ex_total" -gt 0 ]; then
+            _ex_en=$(exits_enabled_count)
+            echo "extra exits: $_ex_total (enabled: $_ex_en)"
+        fi
+    fi
 
     if [ "$CURRENT_OUTBOUND_MODE" = "slave" ]; then
         echo "slave server: $SLAVE_SERVER:$SLAVE_PORT"
@@ -424,6 +435,10 @@ doctor() {
         *) echo -e " ${CYAN}!${NC} Режим: $(outbound_mode_label)" ;;
     esac
 
+    if declare -F exits_doctor_checks >/dev/null 2>&1; then
+        exits_doctor_checks || failed=1
+    fi
+
     check_item "AntiZapret установлен" "[ -x /root/antizapret/doall.sh ]"
     check_item "Файл конфигурации warper существует" "[ -f '$CONF_FILE' ]"
     check_item "Файл списка доменов существует" "[ -f '$MASTER_FILE' ]"
@@ -454,6 +469,18 @@ doctor() {
         "iptables -C FORWARD -o singbox-tun -j ACCEPT"
     check_item "iptables FORWARD -i singbox-tun" \
         "iptables -C FORWARD -i singbox-tun -j ACCEPT"
+
+    if [ "$(az_setup_value RESTRICT_FORWARD 2>/dev/null || true)" = "y" ] && \
+       ip link show singbox-tun >/dev/null 2>&1 && \
+       command -v ipset >/dev/null 2>&1 && \
+       ipset list -n antizapret-forward >/dev/null 2>&1; then
+        if ipset test antizapret-forward "$SUBNET" >/dev/null 2>&1; then
+            echo -e " ${GREEN}✔${NC} Подсеть $SUBNET разрешена в ipset antizapret-forward"
+        else
+            echo -e " ${RED}✘${NC} Подсеть $SUBNET отсутствует в antizapret-forward (RESTRICT_FORWARD=y). Исправить: warper resync"
+            failed=1
+        fi
+    fi
 
     if [ -f "$WGCF_DIR/wgcf-profile.conf" ]; then
         check_item "Права wgcf-profile.conf ограничены" \

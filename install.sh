@@ -3,7 +3,7 @@
 set -uo pipefail
 
 REPO_URL="https://raw.githubusercontent.com/Liafanx/AZ-WARP/main"
-SB_VERSION="1.14.1"
+SB_VERSION="1.14.12"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -137,9 +137,58 @@ normalize_include_ips() {
     awk 'NF && !seen[$0]++' "$file" > "$tmp" && mv "$tmp" "$file"
 }
 
+_ipv4_to_int() {
+    local IFS=.
+    local -a o
+    read -r -a o <<< "$1"
+    [ "${#o[@]}" -eq 4 ] || return 1
+    local p
+    for p in "${o[@]}"; do
+        [[ "$p" =~ ^[0-9]{1,3}$ ]] || return 1
+        (( 10#$p <= 255 )) || return 1
+    done
+    echo $(( (10#${o[0]} << 24) + (10#${o[1]} << 16) + (10#${o[2]} << 8) + 10#${o[3]} ))
+}
+
+cidr_overlaps() {
+    local a="$1" b="$2"
+    [[ "$a" == */* && "$b" == */* ]] || return 1
+    local ip1="${a%/*}" m1="${a#*/}" ip2="${b%/*}" m2="${b#*/}"
+    [[ "$m1" =~ ^[0-9]+$ && "$m2" =~ ^[0-9]+$ ]] || return 1
+    (( m1 >= 0 && m1 <= 32 && m2 >= 0 && m2 <= 32 )) || return 1
+    local n1 n2 min_m shift
+    n1=$(_ipv4_to_int "$ip1") || return 1
+    n2=$(_ipv4_to_int "$ip2") || return 1
+    min_m=$(( m1 < m2 ? m1 : m2 ))
+    if (( min_m == 0 )); then return 0; fi
+    shift=$(( 32 - min_m ))
+    (( (n1 >> shift) == (n2 >> shift) ))
+}
+
 subnet_conflicts() {
     local subnet="$1"
     local line iface route_net
+
+    local az_setup="/root/antizapret/setup"
+    if [ -f "$az_setup" ]; then
+        local alt_c cust_c c_pref alt_f cust_f f_pref
+        alt_c=$(grep -E '^ALTERNATIVE_CLIENT_IP=' "$az_setup" 2>/dev/null | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+        cust_c=$(grep -E '^CLIENT_IP=' "$az_setup" 2>/dev/null | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+        if [ "$alt_c" = "y" ]; then
+            c_pref="${cust_c:-172}"
+        else
+            c_pref="10"
+        fi
+        alt_f=$(grep -E '^ALTERNATIVE_FAKE_IP=' "$az_setup" 2>/dev/null | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+        cust_f=$(grep -E '^FAKE_IP=' "$az_setup" 2>/dev/null | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+        if [ "$alt_f" = "n" ]; then
+            f_pref="${c_pref}.30"
+        else
+            f_pref="${cust_f:-198.18}"
+        fi
+        cidr_overlaps "$subnet" "${c_pref}.28.0.0/15" && return 0
+        cidr_overlaps "$subnet" "${f_pref}.0.0/15" && return 0
+    fi
 
     while IFS= read -r line; do
         iface=$(echo "$line" | awk '{print $2}')
@@ -1187,8 +1236,9 @@ if [ -f "$AZ_INC" ]; then
     fi
 fi
 
-# Ночной doall.sh пересобирает ipset и правила FORWARD, затирая состояние
-# WARPER. custom-doall.sh — официальная точка расширения AntiZapret.
+# Ночной doall.sh и перезапуск up.sh пересобирают ipset и таблицы WARP,
+# затирая состояние WARPER. custom-doall.sh и custom-up.sh — официальные
+# точки расширения AntiZapret.
 AZ_CUSTOM_DOALL="/root/antizapret/custom-doall.sh"
 if [ -f "$AZ_CUSTOM_DOALL" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null; then
     echo -e " - ${CYAN}Регистрация в custom-doall.sh...${NC}"
@@ -1202,6 +1252,21 @@ fi
 # --- END WARPER ---
 HOOKEOF
     chmod +x "$AZ_CUSTOM_DOALL" 2>/dev/null || true
+fi
+
+AZ_CUSTOM_UP="/root/antizapret/custom-up.sh"
+if [ -f "$AZ_CUSTOM_UP" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_UP" 2>/dev/null; then
+    echo -e " - ${CYAN}Регистрация в custom-up.sh...${NC}"
+    cat >> "$AZ_CUSTOM_UP" <<'HOOKEOF'
+
+# --- WARPER ---
+# Восстанавливает маршруты и ipset WARPER после запуска up.sh
+if [ -x /usr/local/bin/warper ] && systemctl is-active --quiet sing-box 2>/dev/null; then
+    WARPER_FROM_DOALL=1 /usr/local/bin/warper resync >/dev/null 2>&1 || true
+fi
+# --- END WARPER ---
+HOOKEOF
+    chmod +x "$AZ_CUSTOM_UP" 2>/dev/null || true
 fi
 
 echo -e "\n${YELLOW}[6/8] Скачивание базовых списков с GitHub...${NC}"
@@ -1241,16 +1306,18 @@ download_file "$REPO_URL/templates/config-proxy.json.template" "$WARPER_DIR/conf
 # Скачиваем модули lib/
 echo -e " - ${CYAN}Скачивание модулей lib/...${NC}"
 mkdir -p "$WARPER_DIR/lib"
-for _libfile in utils config domains domains-resolve singbox outbound kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
+for _libfile in utils config domains domains-resolve singbox outbound exits kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
     download_file "$REPO_URL/lib/${_libfile}.sh" "$WARPER_DIR/lib/${_libfile}.sh" "lib/${_libfile}.sh" || exit 1
 done
 download_file "$REPO_URL/lib/outbound-parse.py" "$WARPER_DIR/lib/outbound-parse.py" "lib/outbound-parse.py" || exit 1
 chmod 755 "$WARPER_DIR/lib/outbound-parse.py"
+download_file "$REPO_URL/lib/config-build.py" "$WARPER_DIR/lib/config-build.py" "lib/config-build.py" || exit 1
+chmod 755 "$WARPER_DIR/lib/config-build.py"
 
 # Скачиваем Python API
 echo -e " - ${CYAN}Скачивание Python API...${NC}"
 mkdir -p "$WARPER_DIR/py/warper_api"
-for _pyfile in __init__ _result _runner domains ip_ranges catalog singbox settings traffic status updates web; do
+for _pyfile in __init__ _result _runner domains ip_ranges catalog exits singbox settings traffic status updates web; do
     download_file "$REPO_URL/py/warper_api/${_pyfile}.py" \
         "$WARPER_DIR/py/warper_api/${_pyfile}.py" \
         "py/warper_api/${_pyfile}.py" || exit 1
@@ -1260,7 +1327,7 @@ download_file "$REPO_URL/py/setup.py" "$WARPER_DIR/py/setup.py" "py/setup.py" ||
 # Скачиваем модули menus/
 echo -e " - ${CYAN}Скачивание модулей menus/...${NC}"
 mkdir -p "$WARPER_DIR/menus"
-for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
+for _menufile in main settings singbox-menu ip-menu catalog-menu exits-menu web-menu; do
     download_file "$REPO_URL/menus/${_menufile}.sh" "$WARPER_DIR/menus/${_menufile}.sh" "menus/${_menufile}.sh" || exit 1
 done
 

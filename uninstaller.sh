@@ -208,12 +208,13 @@ rm -f /etc/systemd/system/warper-resolve.service
 rm -f /etc/systemd/system/warper-resolve.timer
 systemctl daemon-reload
 
-# Убираем хук из точки расширения AntiZapret
-AZ_CUSTOM_DOALL="/root/antizapret/custom-doall.sh"
-if [ -f "$AZ_CUSTOM_DOALL" ] && grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null; then
-    echo -e " - ${CYAN}Удаление хука из custom-doall.sh...${NC}"
-    sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$AZ_CUSTOM_DOALL"
-fi
+# Убираем хуки из точек расширения AntiZapret
+for _az_hook in /root/antizapret/custom-doall.sh /root/antizapret/custom-up.sh; do
+    if [ -f "$_az_hook" ] && grep -q "# --- WARPER ---" "$_az_hook" 2>/dev/null; then
+        echo -e " - ${CYAN}Удаление хука из $(basename "$_az_hook")...${NC}"
+        sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$_az_hook"
+    fi
+done
 
 echo -e "\n${YELLOW}2. Удаление ядра sing-box и конфигов...${NC}"
 echo -e " - ${CYAN}Удаление папки с конфигурацией /etc/sing-box...${NC}"
@@ -300,7 +301,15 @@ fi
 for table in 1 2 1000 2000 13335 13336; do
     ip route del "$SUBNET" dev singbox-tun table "$table" 2>/dev/null || true
 done
-for prefix in 10 172; do
+_rule_prefixes=("10" "172")
+if [ -f /root/antizapret/setup ]; then
+    _alt_c=$(load_config_value "ALTERNATIVE_CLIENT_IP" "/root/antizapret/setup")
+    _cust_c=$(load_config_value "CLIENT_IP" "/root/antizapret/setup")
+    if [ "$_alt_c" = "y" ] && [[ "$_cust_c" =~ ^[0-9]+$ ]] && [ "$_cust_c" != "10" ] && [ "$_cust_c" != "172" ]; then
+        _rule_prefixes+=("$_cust_c")
+    fi
+fi
+for prefix in "${_rule_prefixes[@]}"; do
     for net in "${prefix}.29.0.0/16" "${prefix}.28.0.0/15"; do
         for priority in 50 500; do
             while ip -4 rule show 2>/dev/null | awk -v net="$net" -v prio="$priority:" '
@@ -351,6 +360,8 @@ if [ "$KEEP_DOMAINS" = true ]; then
         -not -name 'wg_mode.conf' \
         -not -name 'outbound.json' \
         -not -name 'ovpn-auth.json' \
+        -not -name 'exits.json' \
+        -not -path '*/exits/*' \
         -not -name 'traffic.json' \
         -not -name 'catalog.json' \
         -not -name 'catalog-cache.json' \

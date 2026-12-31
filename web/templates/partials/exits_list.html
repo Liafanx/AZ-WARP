@@ -1,0 +1,163 @@
+{# Фрагмент списка дополнительных выходов и предупреждений о пересечениях #}
+
+{% if conflicts %}
+<div class="mb-5 bg-amber-900/20 border border-amber-700/50 rounded-xl p-4">
+    <div class="text-sm font-semibold text-amber-200 mb-2">
+        ⚠ Обнаружены пересечения между выходами ({{ conflicts|length }})
+    </div>
+    <ul class="space-y-1 text-xs">
+        {% for c in conflicts %}
+            <li class="{% if c.severity == 'warning' %}text-amber-200/90{% else %}text-sky-200/80{% endif %}">
+                • {{ c.message }}
+            </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if not exits %}
+<div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-8 text-center">
+    <div class="text-2xl mb-2">⇄</div>
+    <div class="text-base font-semibold text-emerald-100 mb-1">Дополнительных выходов пока нет</div>
+    <p class="text-sm text-emerald-400/70 max-w-xl mx-auto mb-5">
+        Вы можете направлять отдельные домены, списки (Gemini / ChatGPT), каталоги или IP-подсети
+        через разные серверы — например, часть через VLESS-донор, а часть через OpenVPN (ProtonVPN) или WireGuard.
+    </p>
+    <button type="button"
+            onclick="openAddExitModal()"
+            class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition">
+        + Добавить первый выход
+    </button>
+</div>
+{% else %}
+
+<div class="space-y-4">
+    <div class="text-xs text-emerald-400/70">
+        Правила применяются сверху вниз (#1 — наивысший приоритет). Отключённые выходы не участвуют в маршрутизации, их списки сохраняются.
+    </div>
+
+    {% set total = exits|length %}
+    {% for ex in exits %}
+    <div class="bg-surface-900/60 border {% if ex.enabled %}border-emerald-900/40{% else %}border-emerald-900/20 opacity-75{% endif %} rounded-xl p-5">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+
+            <!-- Левая часть: приоритет, имя, протокол, счётчики -->
+            <div class="min-w-0 space-y-1.5">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-surface-950 border border-emerald-900/50 text-xs font-mono text-emerald-300">
+                        #{{ ex.position }}
+                    </span>
+                    <span class="w-2.5 h-2.5 rounded-full {% if ex.enabled %}bg-brand-400{% else %}bg-red-500{% endif %}"
+                          title="{% if ex.enabled %}Включён{% else %}Выключен{% endif %}"></span>
+                    <span class="text-base font-bold text-emerald-100 font-mono">{{ ex.id }}</span>
+                    {% if ex.name and ex.name != ex.id %}
+                        <span class="text-sm text-emerald-300/80 truncate">({{ ex.name }})</span>
+                    {% endif %}
+                    <span class="px-2 py-0.5 rounded text-xs font-medium bg-brand-900/50 text-brand-300 border border-brand-800/50">
+                        {{ ex.protocol_label }}
+                    </span>
+                    {% if not ex.enabled %}
+                        <span class="px-2 py-0.5 rounded text-xs bg-red-900/40 text-red-300 border border-red-800/40">
+                            выключен
+                        </span>
+                    {% endif %}
+                </div>
+
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-emerald-400/70">
+                    <span class="font-mono text-emerald-300/90">
+                        {{ ex.server or '?' }}:{{ ex.port or (ex.ports[0] if ex.ports else '?') }}
+                    </span>
+                    <span>Доменов: <strong class="text-emerald-200">{{ ex.domains_count }}</strong> (своих: {{ ex.custom_domains_count }})</span>
+                    <span>CIDR: <strong class="text-emerald-200">{{ ex.ip_ranges_count }}</strong></span>
+                    {% if ex.kind == 'endpoint' %}
+                        <span>DNS: <span class="font-mono text-emerald-300">{{ ex.dns_server or '1.1.1.1' }}</span> ({{ (ex.dns_transport or (status.get('singbox') or {}).get('dns_transport') or 'tcp')|upper }})</span>
+                        {% if ex.mtu %}<span>MTU: <span class="font-mono text-emerald-300">{{ ex.mtu }}</span></span>{% endif %}
+                    {% endif %}
+                </div>
+
+                {% if ex.lists or ex.catalogs %}
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                    {% for ln in ex.lists %}
+                        <span class="px-2 py-0.5 rounded text-[11px] bg-emerald-900/40 text-emerald-200 border border-emerald-800/50">
+                            список: {{ ln }}
+                        </span>
+                    {% endfor %}
+                    {% for cn in ex.catalogs %}
+                        <span class="px-2 py-0.5 rounded text-[11px] bg-sky-900/30 text-sky-200 border border-sky-800/40">
+                            каталог: {{ cn }}
+                        </span>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- Правая часть: кнопки действий -->
+            <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+                {% if total > 1 %}
+                <div class="flex rounded-lg overflow-hidden border border-emerald-900/40">
+                    <button type="button"
+                            {% if ex.position <= 1 %}disabled{% endif %}
+                            hx-post="{{ url_for('htmx_exit_move', exit_id=ex.id) }}"
+                            hx-vals='{"position": "{{ ex.position - 1 }}"}'
+                            hx-swap="none"
+                            title="Повысить приоритет"
+                            class="px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 disabled:opacity-30 disabled:cursor-not-allowed">
+                        ↑
+                    </button>
+                    <button type="button"
+                            {% if ex.position >= total %}disabled{% endif %}
+                            hx-post="{{ url_for('htmx_exit_move', exit_id=ex.id) }}"
+                            hx-vals='{"position": "{{ ex.position + 1 }}"}'
+                            hx-swap="none"
+                            title="Понизить приоритет"
+                            class="px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 border-l border-emerald-900/40 disabled:opacity-30 disabled:cursor-not-allowed">
+                        ↓
+                    </button>
+                </div>
+                {% endif %}
+
+                <button type="button"
+                        hx-post="{{ url_for('htmx_exit_test', exit_id=ex.id) }}"
+                        hx-target="#exit-test-result-{{ ex.id }}"
+                        hx-swap="innerHTML"
+                        class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-200 rounded-lg transition flex items-center gap-1.5">
+                    <span class="htmx-indicator inline-block w-3 h-3 border-2 border-brand-400 border-t-transparent rounded-full animate-spin"></span>
+                    <span>🧪 Тест</span>
+                </button>
+
+                <button type="button"
+                        onclick="openExitDetail('{{ ex.id }}')"
+                        class="px-3 py-1.5 text-xs bg-brand-700/30 hover:bg-brand-700/50 border border-brand-700/40 text-brand-200 rounded-lg transition font-medium">
+                    ⚙ Маршруты / настройки
+                </button>
+
+                <button type="button"
+                        hx-post="{{ url_for('htmx_exit_toggle', exit_id=ex.id) }}"
+                        hx-vals='{"enable": "{{ "0" if ex.enabled else "1" }}"}'
+                        hx-swap="none"
+                        class="px-3 py-1.5 text-xs rounded-lg border transition
+                        {% if ex.enabled %}
+                            bg-amber-900/20 hover:bg-amber-900/40 border-amber-800/40 text-amber-200
+                        {% else %}
+                            bg-brand-700 hover:bg-brand-600 border-brand-600 text-white
+                        {% endif %}">
+                    {% if ex.enabled %}Выкл{% else %}Вкл{% endif %}
+                </button>
+
+                <button type="button"
+                        hx-post="{{ url_for('htmx_exit_remove', exit_id=ex.id) }}"
+                        hx-swap="none"
+                        data-confirm="Удалить выход '{{ ex.id }}' и его файлы списков?"
+                        class="px-2.5 py-1.5 text-xs bg-red-900/20 hover:bg-red-900/40 border border-red-800/40 text-red-300 rounded-lg transition"
+                        title="Удалить выход">
+                    ✕
+                </button>
+            </div>
+        </div>
+
+        <!-- Результат проверки связности -->
+        <div id="exit-test-result-{{ ex.id }}" class="mt-2 empty:hidden"></div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}

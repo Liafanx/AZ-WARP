@@ -143,6 +143,26 @@ VLESS Encryption из Xray (`encryption=mlkem768x25519plus…`) sing-box не
 Ссылка или файл проверяются до применения: при ошибке режим и конфиг остаются
 прежними.
 
+### Несколько выходов одновременно (Multi-Outbound)
+
+Поверх основного выхода по умолчанию (`default`) можно добавить любое число
+именованных дополнительных выходов — например, направить ChatGPT и часть
+доменов через VLESS-донор (`slave1`), Gemini через OpenVPN ProtonVPN
+(`proton`), а корпоративные подсети через WireGuard (`wg_eu`), оставив весь
+остальной список WARPER на основном выходе.
+
+- Для каждого выхода создаётся папка `/root/warper/exits/<id>/` со своими
+  `domains.txt` и `ip-ranges.txt`; к выходу также можно привязать встроенные
+  списки (`gemini`, `chatgpt`) и установленные каталоги `v2fly`.
+- Разделение трафика происходит внутри одного экземпляра `sing-box` через
+  локальные `rule_set` в порядке приоритета (`1..N`). У каждого L3-выхода
+  (WireGuard / OpenVPN / WARP) — собственный DNS-резолвер поверх его туннеля.
+- Перед применением изменения проверяются через `sing-box check` с откатом при
+  ошибке; `warper exit test ID` проверяет реальную связность через временный
+  изолированный инстанс `sing-box`.
+- Управляется через меню (`warper` → `E`), CLI (`warper exit ...`), Python API
+  и веб-панель (раздел «Доп. выходы»).
+
 ### Совместимость со встроенным WARP AntiZapret
 
 AntiZapret задаёт режимы встроенного WARP через `ANTIZAPRET_WARP` и `VPN_WARP`.
@@ -248,6 +268,7 @@ WARPER включает опциональную **веб-панель** — б�
 ### Возможности
 
 - Управление доменами и IP-подсетями (с поддержкой комментариев)
+- Управление дополнительными выходами (multi-outbound): несколько VLESS / Hysteria2 / Shadowsocks / WG / OpenVPN / WARP выходов, приоритет, привязка списков/каталогов, тест связности
 - Включение/отключение WARPER, sing-box
 - Переключение режимов WARP / Slave / WG / VLESS / Hysteria2 / OpenVPN прямо из браузера
 - Загрузка WG- и OpenVPN-конфигов через drag & drop, вставка ссылок vless:// hy2:// ss://
@@ -575,7 +596,7 @@ warper singbox start|stop|restart
 warper singbox enable|disable   # автозагрузка
 warper singbox version          # установленная версия
 warper singbox upgrade          # обновить до версии из установщика
-warper singbox upgrade 1.14.1   # до конкретной версии
+warper singbox upgrade 1.14.12   # до конкретной версии
 warper logs                     # последние 100 строк лога
 warper logs 500                 # последние 500
 ```
@@ -649,6 +670,31 @@ warper iproutemode all_vpn     # antizapret | all_vpn | all
 warper ipexport on|off         # экспорт CIDR в AntiZapret
 ```
 Или в главном меню: I → Управление IP-подсетями.
+
+### Дополнительные выходы (multi-outbound)
+
+```bash
+warper exit list [--json]                    # список выходов (порядок = приоритет)
+warper exit show ID [--json]                 # подробности выхода без секретов
+warper exit add slave1 vless 'vless://…'     # добавить VLESS / hy2 / ss / wg / openvpn / warp
+warper exit add proton openvpn /root/p.ovpn USER PASS --dns 10.8.0.1
+warper exit update ID --name "EU" --mtu 1380 # обновить параметры или --source PROTO SRC
+warper exit enable|disable ID                # включить или выключить выход
+warper exit move ID 1                        # изменить приоритет (1 = высший)
+warper exit remove ID [--keep-files]         # удалить выход
+warper exit domains ID add|remove|list|raw|save|edit
+warper exit ips ID add|remove|list|raw|save|edit
+warper exit bind-list|unbind-list ID gemini|chatgpt
+warper exit bind-catalog|unbind-catalog ID ИМЯ
+warper exit conflicts [--json]               # пересечения доменов и CIDR
+warper exit test ID [--url URL] [--json]     # проверка связности через временный sing-box
+
+# Быстрый флаг --exit ID в обычных командах:
+warper add openai.com --exit slave1
+warper ipadd 91.108.4.0/22 --exit slave1
+warper enable gemini --exit proton
+```
+Или в главном меню: E → Дополнительные выходы.
 
 ### Каталог доменов (пример tiktok)
 ```bash
@@ -943,7 +989,7 @@ pip install git+https://github.com/Liafanx/AZ-WARP.git#subdirectory=py
 from warper_api import WarperAPI
 
 w = WarperAPI()
-print(w.version)           # "1.5.9"
+print(w.version)           # "1.6.0"
 print(w.is_active())       # True
 
 w.add_domain("example.com")

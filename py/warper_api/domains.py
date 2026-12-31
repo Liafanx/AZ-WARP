@@ -9,12 +9,13 @@ from ._runner import run_warper
 from ._result import WarperResult
 
 
-def add_domain(domain: str) -> WarperResult:
+def add_domain(domain: str, exit_id: str | None = None) -> WarperResult:
     """
     Добавить домен в список маршрутизации.
 
     Args:
         domain: Доменное имя (например 'openai.com').
+        exit_id: Идентификатор доп. выхода (опционально; None/'default' — основной).
 
     Returns:
         WarperResult.
@@ -26,15 +27,18 @@ def add_domain(domain: str) -> WarperResult:
     domain = domain.strip().lower()
     if not domain:
         return WarperResult(ok=False, message="Домен не может быть пустым")
+    if exit_id and exit_id.strip().lower() != "default":
+        return run_warper("add", domain, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("add", domain, timeout=30)
 
 
-def remove_domain(domain: str) -> WarperResult:
+def remove_domain(domain: str, exit_id: str | None = None) -> WarperResult:
     """
     Удалить домен из списка маршрутизации.
 
     Args:
         domain: Доменное имя для удаления.
+        exit_id: Идентификатор доп. выхода (опционально; None/'default' — основной).
 
     Returns:
         WarperResult.
@@ -42,6 +46,8 @@ def remove_domain(domain: str) -> WarperResult:
     domain = domain.strip().lower()
     if not domain:
         return WarperResult(ok=False, message="Домен не может быть пустым")
+    if exit_id and exit_id.strip().lower() != "default":
+        return run_warper("remove", domain, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("remove", domain, timeout=60)
 
 
@@ -101,33 +107,39 @@ def sync_domains() -> WarperResult:
     return run_warper("sync", timeout=120)
 
 
-def enable_list(name: str) -> WarperResult:
+def enable_list(name: str, exit_id: str | None = None) -> WarperResult:
     """
     Включить встроенный список доменов.
 
     Args:
         name: 'gemini' или 'chatgpt'.
+        exit_id: Идентификатор доп. выхода (опционально).
 
     Returns:
         WarperResult.
     """
     if name not in ("gemini", "chatgpt"):
         return WarperResult(ok=False, message=f"Неизвестный список: {name}")
+    if exit_id and exit_id.strip().lower() != "default":
+        return run_warper("enable", name, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("enable", name, timeout=60)
 
 
-def disable_list(name: str) -> WarperResult:
+def disable_list(name: str, exit_id: str | None = None) -> WarperResult:
     """
     Выключить встроенный список доменов.
 
     Args:
         name: 'gemini' или 'chatgpt'.
+        exit_id: Идентификатор доп. выхода (опционально).
 
     Returns:
         WarperResult.
     """
     if name not in ("gemini", "chatgpt"):
         return WarperResult(ok=False, message=f"Неизвестный список: {name}")
+    if exit_id and exit_id.strip().lower() != "default":
+        return run_warper("disable", name, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("disable", name, timeout=60)
 
 

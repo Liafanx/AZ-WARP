@@ -681,6 +681,7 @@ cli_status_json() {
         --arg wg_conf_file "$WG_CONF_FILE" \
         --arg outbound_label "$(outbound_mode_label)" \
         --argjson outbound "$(outbound_summary_json)" \
+        --argjson exits "$(exits_summary_json)" \
         --argjson singbox_running "$sb_run" \
         --argjson singbox_enabled "$sb_en" \
         --arg log_level "$log_level" \
@@ -724,6 +725,7 @@ cli_status_json() {
             },
             outbound_label: $outbound_label,
             outbound: $outbound,
+            exits: $exits,
             singbox: {
                 running: $singbox_running,
                 enabled: $singbox_enabled,
@@ -1721,6 +1723,10 @@ cli_resync() {
         fixed=1
     fi
 
+    if declare -F exits_rules_in_sync >/dev/null 2>&1 && ! exits_rules_in_sync; then
+        exits_sync_runtime --no-ip-resync >/dev/null 2>&1 && fixed=1
+    fi
+
     # Маршруты и ipset: up.sh пересоздаёт antizapret-forward с нуля
     local table routes
     for table in $AZ_WARP_TABLES; do
@@ -1740,18 +1746,20 @@ cli_resync() {
     return 0
 }
 
-# ===== ХУК В ANTIZAPRET =====
+# ===== ХУКИ В ANTIZAPRET =====
 
-AZ_CUSTOM_DOALL="/root/antizapret/custom-doall.sh"
+AZ_CUSTOM_DOALL="${AZ_CUSTOM_DOALL:-/root/antizapret/custom-doall.sh}"
+AZ_CUSTOM_UP="${AZ_CUSTOM_UP:-/root/antizapret/custom-up.sh}"
 
-# Прописывает вызов warper resync в custom-doall.sh — официальную точку
-# расширения AntiZapret. Нужно потому, что ночной doall.sh пересобирает
-# ipset antizapret-forward и правила FORWARD, затирая состояние WARPER.
+# Прописывает вызов warper resync в custom-doall.sh и custom-up.sh —
+# официальные точки расширения AntiZapret.
+# doall.sh и up.sh пересобирают ipset antizapret-forward и таблицы WARP,
+# затирая маршруты WARPER. В custom-up.sh добавлена проверка активности
+# sing-box, чтобы при загрузке (ExecStartPre=up.sh до старта sing-box)
+# не возникал deadlock в systemd.
 ensure_az_doall_hook() {
-    [ -f "$AZ_CUSTOM_DOALL" ] || return 0
-    grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null && return 0
-
-    cat >> "$AZ_CUSTOM_DOALL" <<'EOF'
+    if [ -f "$AZ_CUSTOM_DOALL" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null; then
+        cat >> "$AZ_CUSTOM_DOALL" <<'EOF'
 
 # --- WARPER ---
 # Восстанавливает состояние WARPER после пересборки правил AntiZapret
@@ -1760,15 +1768,32 @@ if [ -x /usr/local/bin/warper ]; then
 fi
 # --- END WARPER ---
 EOF
-    chmod +x "$AZ_CUSTOM_DOALL" 2>/dev/null || true
+        chmod +x "$AZ_CUSTOM_DOALL" 2>/dev/null || true
+    fi
+
+    if [ -f "$AZ_CUSTOM_UP" ] && ! grep -q "# --- WARPER ---" "$AZ_CUSTOM_UP" 2>/dev/null; then
+        cat >> "$AZ_CUSTOM_UP" <<'EOF'
+
+# --- WARPER ---
+# Восстанавливает маршруты и ipset WARPER после запуска up.sh
+if [ -x /usr/local/bin/warper ] && systemctl is-active --quiet sing-box 2>/dev/null; then
+    WARPER_FROM_DOALL=1 /usr/local/bin/warper resync >/dev/null 2>&1 || true
+fi
+# --- END WARPER ---
+EOF
+        chmod +x "$AZ_CUSTOM_UP" 2>/dev/null || true
+    fi
     return 0
 }
 
-# Удаляет блок WARPER из custom-doall.sh (деинсталляция).
+# Удаляет блоки WARPER из custom-doall.sh и custom-up.sh (деинсталляция).
 remove_az_doall_hook() {
-    [ -f "$AZ_CUSTOM_DOALL" ] || return 0
-    grep -q "# --- WARPER ---" "$AZ_CUSTOM_DOALL" 2>/dev/null || return 0
-    sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$AZ_CUSTOM_DOALL"
+    local hook_file
+    for hook_file in "$AZ_CUSTOM_DOALL" "$AZ_CUSTOM_UP"; do
+        [ -f "$hook_file" ] || continue
+        grep -q "# --- WARPER ---" "$hook_file" 2>/dev/null || continue
+        sed -i '/^# --- WARPER ---$/,/^# --- END WARPER ---$/d' "$hook_file"
+    done
     return 0
 }
 
@@ -1989,6 +2014,9 @@ cli_list_update() {
     update_list_blocks
     if is_warper_active; then
         patch_kresd >/dev/null 2>&1 || true
+        if declare -F exits_sync_runtime >/dev/null 2>&1; then
+            exits_sync_runtime >/dev/null 2>&1 || true
+        fi
     else
         sync_domains
     fi
@@ -2053,20 +2081,20 @@ WARPER — маршрутизация доменов и IP-подсетей че
 Без аргументов открывается интерактивное меню.
 
 Домены:
-  add ДОМЕН                    добавить домен
-  remove ДОМЕН                 удалить домен
+  add ДОМЕН [--exit ID]        добавить домен (в default или в выход ID)
+  remove ДОМЕН [--exit ID]     удалить домен
   domains list                 показать пользовательский блок как текст
   domains save                 заменить блок текстом из stdin
   domainslist                  машинный список: домен|источник|включён
-  enable gemini|chatgpt        включить встроенный список
-  disable gemini|chatgpt       выключить встроенный список
+  enable gemini|chatgpt [--exit ID]   включить встроенный список
+  disable gemini|chatgpt [--exit ID]  выключить встроенный список
   listupdate                   обновить встроенные списки из репозитория
   sync [--force]               применить список доменов к DNS (--force — перезапустить kresd)
   patch                        переприменить патч kresd
 
 IP-подсети:
-  ipadd CIDR                   добавить подсеть
-  ipremove CIDR                удалить подсеть
+  ipadd CIDR [--exit ID]       добавить подсеть (в default или в выход ID)
+  ipremove CIDR [--exit ID]    удалить подсеть
   iplist                       подсети из файла
   ipranges list|save           файл ip-ranges.txt как текст (save — из stdin)
   ipsync                       синхронизировать маршруты
@@ -2101,6 +2129,22 @@ IP-подсети:
   ovpnconfig forget ФАЙЛ       забыть сохранённые логин и пароль
   warpkey list|generate        WARP-ключи
   wgconfig list                доступные WG-конфиги
+
+Дополнительные выходы (multi-outbound):
+  exit list [--json]           список выходов (порядок = приоритет правил)
+  exit show ID [--json]        подробности выхода без секретов
+  exit add ID ПРОТОКОЛ ИСТОЧНИК [ОПЦИИ]  добавить выход (vless/hy2/ss/wg/openvpn/warp)
+  exit update ID [ОПЦИИ]       изменить имя, DNS, MTU или источник выхода
+  exit remove ID [--keep-files]  удалить выход
+  exit enable|disable ID       включить или выключить выход
+  exit move ID ПОЗИЦИЯ         изменить приоритет (1..N)
+  exit domains ID ...          list|raw|add|remove|save|edit доменов выхода
+  exit ips ID ...              list|raw|add|remove|save|edit CIDR выхода
+  exit bind-list|unbind-list ID gemini|chatgpt
+  exit bind-catalog|unbind-catalog ID КАТАЛОГ
+  exit conflicts [--json]      проверить пересечения доменов и CIDR
+  exit test ID [--url URL] [--timeout СЕК] [--json]  проверить связность выхода
+  exit help                    подробная справка по выходам
 
 Служба sing-box:
   singbox start|stop|restart   управление службой

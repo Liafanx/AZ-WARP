@@ -2,6 +2,72 @@
 
 Все заметные изменения проекта фиксируются в этом файле.
 
+## [1.6.0] - 2026-12-31
+
+### Added
+
+- **Дополнительные выходы (multi-outbound):** маршрутизация выбранных доменов,
+  встроенных списков (`gemini`, `chatgpt`), каталогов `v2fly` и IPv4-подсетей
+  (CIDR) через произвольное число именованных выходов (VLESS / VLESS+Reality,
+  Hysteria2, Shadowsocks / WARPERSLAVE, WireGuard, OpenVPN, Cloudflare WARP)
+  внутри одного экземпляра `sing-box` с локальными `rule_set` v3. Основной
+  режим WARPER остаётся выходом по умолчанию (`default`).
+- Хранение конфигурации выходов в `/root/warper/exits.json` (`0600`) и
+  отдельных списков в `/root/warper/exits/<id>/{domains.txt,ip-ranges.txt}`.
+  Единый сборщик `lib/config-build.py` и транзакционный модуль `lib/exits.sh`
+  выполняют проверку `sing-box check` и откатывают изменения при ошибке; для
+  каждого L3-выхода создаётся собственный DNS-резолвер поверх его туннеля.
+- CLI-управление выходами: `warper exit list|show|add|update|remove|enable|disable|move|domains|ips|bind-list|unbind-list|bind-catalog|unbind-catalog|conflicts|test`
+  и опция `--exit ID` в командах `add`, `remove`, `enable`, `disable`,
+  `ipadd`, `ipremove`. Команда `warper exit test ID` проверяет реальную
+  связность выхода во временном изолированном инстансе `sing-box` (с
+  ожиданием готовности L3-туннелей).
+- Интерактивное TUI-меню дополнительных выходов (`menus/exits-menu.sh`, пункт
+  `E` в главном меню).
+- Python API (`py/warper_api/exits.py`): полный набор методов управления
+  выходами в `WarperAPI` и необязательный параметр `exit_id` в методах
+  работы с доменами и IP-подсетями.
+- Веб-панель: раздел «Доп. выходы» (`/exits`) для создания, редактирования,
+  переключения, сортировки приоритета, управления доменами/CIDR/привязками,
+  проверки конфликтов и тестирования выходов, а также сводка на дашборде.
+- Хук в `/root/antizapret/custom-up.sh` (в дополнение к `custom-doall.sh`):
+  мгновенно восстанавливает маршруты WARPER в таблицах WARP (`1`/`2`) и
+  `ipset antizapret-forward` после перезапуска `up.sh` / `antizapret.service`
+  (с защитой от запуска `sing-box` во время загрузки системы).
+- Проверка наличия fake-подсети WARPER в `ipset antizapret-forward` в
+  `warper doctor` при `RESTRICT_FORWARD=y`.
+
+### Changed
+
+- Ядро `sing-box` обновлено с `1.14.1` до **`1.14.12`** в WARPER (`1.6.0`) и
+  WARPERSLAVE (`1.2.3`) — исправлены зависания и порча общих TCP DNS-соединений
+  через туннель, race condition в FakeIP-хранилище, работа WireGuard/OpenVPN
+  endpoint'ов и `uTLS` для VLESS+Reality.
+- WARPERSLAVE **1.2.3**: пункт `N` (транспорт DNS через туннель) отображается
+  в меню и в режиме `direct` с пояснением; `warperslave doctor` разделяет
+  несовместимую версию `sing-box < 1.14.0` и доступное обновление до `1.14.12`.
+
+### Fixed
+
+- Совместимость с актуальным AntiZapret (декабрь 2026): `detect_client_subnets()`
+  точно повторяет логику `ALTERNATIVE_CLIENT_IP`/`CLIENT_IP` и
+  `ALTERNATIVE_FAKE_IP`/`FAKE_IP` из `up.sh`/`parse.sh`; `subnet_conflicts()`
+  проверяет пересечения fake-подсети WARPER с активными клиентской и
+  fake-подсетями AntiZapret; деинсталлятор удаляет `ip rule` для кастомного
+  `CLIENT_IP` и хук из `custom-up.sh`.
+- Принудительная локаль `LC_ALL=C` при сортировке доменов в `lib/domains.sh` —
+  устранены ложные ошибки `domains_in_sync` в локали `en_US.UTF-8`.
+- Автодокачка новых Python-помощников (`lib/outbound-parse.py`,
+  `lib/config-build.py`) при обновлении со старых версий (`1.5.x`).
+- Деинсталлятор сохраняет `exits.json` и `exits/*` при удалении с
+  сохранением настроек.
+
+### Documentation
+
+- Обновлены `README.md`, `docs/architecture.md`, `docs/troubleshooting.md`,
+  `docs/python-api.md` и `docs/web-panel.md` под дополнительные выходы,
+  `sing-box 1.14.12` и актуальный AntiZapret.
+
 ## [1.5.9] - 2026-11-26
 
 ### Fixed

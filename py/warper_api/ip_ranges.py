@@ -9,13 +9,14 @@ from ._runner import run_warper
 from ._result import WarperResult
 
 
-def add_ip_range(cidr: str) -> WarperResult:
+def add_ip_range(cidr: str, exit_id: str | None = None) -> WarperResult:
     """
     Добавить IP-подсеть для маршрутизации через WARPER.
 
     Args:
         cidr: Подсеть в формате A.B.C.D/M (например '91.108.4.0/22').
               Без маски — будет /32.
+        exit_id: Идентификатор доп. выхода (опционально; None/'default' — основной).
 
     Returns:
         WarperResult.
@@ -29,15 +30,18 @@ def add_ip_range(cidr: str) -> WarperResult:
         return WarperResult(ok=False, message="CIDR не может быть пустым")
     if "/" not in cidr:
         cidr = f"{cidr}/32"
+    if exit_id and exit_id.strip().lower() != "default":
+        return run_warper("ipadd", cidr, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("ipadd", cidr, timeout=30)
 
 
-def remove_ip_range(cidr: str) -> WarperResult:
+def remove_ip_range(cidr: str, exit_id: str | None = None) -> WarperResult:
     """
     Удалить IP-подсеть.
 
     Args:
         cidr: Подсеть для удаления.
+        exit_id: Идентификатор доп. выхода (опционально; None/'default' — основной).
 
     Returns:
         WarperResult.
@@ -45,6 +49,10 @@ def remove_ip_range(cidr: str) -> WarperResult:
     cidr = cidr.strip()
     if not cidr:
         return WarperResult(ok=False, message="CIDR не может быть пустым")
+    if exit_id and exit_id.strip().lower() != "default":
+        if "/" not in cidr:
+            cidr = f"{cidr}/32"
+        return run_warper("ipremove", cidr, "--exit", exit_id.strip().lower(), timeout=60)
     return run_warper("ipremove", cidr, timeout=30)
 
 

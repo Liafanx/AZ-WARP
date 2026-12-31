@@ -18,7 +18,7 @@ SINGBOX_TEMPLATE="$WARPER_DIR/config.json.template"
 SLAVE_TEMPLATE="$WARPER_DIR/config-slave-master.json.template"
 SLAVE_MODE_FILE="$WARPER_DIR/slave_mode.conf"
 REPO_URL="https://raw.githubusercontent.com/Liafanx/AZ-WARP/main"
-SB_VERSION="1.14.1"
+SB_VERSION="1.14.12"
 LOCAL_VER=$(cat "$WARPER_DIR/version" 2>/dev/null | tr -d '\r\n' || echo "0.0.0")
 CONF_FILE="$WARPER_DIR/warper.conf"
 # Системный WARP-конфиг AntiZapret. Актуальные версии поднимают
@@ -34,6 +34,10 @@ WG_MODE_FILE="$WARPER_DIR/wg_mode.conf"
 OUTBOUND_JSON="$WARPER_DIR/outbound.json"
 OVPN_AUTH_JSON="$WARPER_DIR/ovpn-auth.json"
 PROXY_TEMPLATE="$WARPER_DIR/config-proxy.json.template"
+EXITS_FILE="$WARPER_DIR/exits.json"
+EXITS_DIR="$WARPER_DIR/exits"
+RULES_DIR="/var/lib/sing-box/rules"
+CONFIG_BUILDER="$WARPER_DIR/lib/config-build.py"
 IP_RANGES_FILE="$WARPER_DIR/ip-ranges.txt"
 AZ_WARPER_INCLUDE_IPS="/root/antizapret/config/warper-include-ips.txt"
 WEB_DIR="$WARPER_DIR/web"
@@ -85,6 +89,7 @@ IP_EXPORT_TO_ANTIZAPRET="y"
 AZ_CLIENT_NET=""
 FULLVPN_CLIENT_NET=""
 ALL_CLIENT_NET=""
+AZ_FAKE_NET=""
 REMOTE_VER_CACHE=""
 REMOTE_VER_TIME=0
 MENU_UPDATE_AVAILABLE=false
@@ -125,6 +130,15 @@ _needs_lock() {
         config)   [ "${2:-}" = "set" ] ;;
         resolve)  [[ "${2:-}" =~ ^(on|off|enable|disable)$ ]] ;;
         iproutes) [ "${2:-}" = "clear" ] ;;
+        exit)
+            case "${2:-}" in
+                add|update|remove|rm|enable|disable|move|bind-list|unbind-list|bind-catalog|unbind-catalog)
+                    return 0 ;;
+                domains|ips)
+                    [[ "${4:-}" =~ ^(add|remove|rm|save|edit)$ ]] ;;
+                *) return 1 ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
 }
@@ -154,11 +168,13 @@ if [ ! -d "$WARPER_LIB" ] || [ ! -f "$WARPER_LIB/utils.sh" ]; then
         return 1
     }
 
-    for _libfile in utils config domains domains-resolve singbox outbound kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
+    for _libfile in utils config domains domains-resolve singbox outbound exits kresd warp-keys wg ip-routes diagnostics update cli traffic catalog; do
         _fetch_module "$REPO_URL/lib/${_libfile}.sh" "$WARPER_LIB/${_libfile}.sh" "lib/${_libfile}.sh" || exit 1
     done
+    _fetch_module "$REPO_URL/lib/config-build.py" "$WARPER_LIB/config-build.py" "lib/config-build.py" || exit 1
+    chmod 755 "$WARPER_LIB/config-build.py" 2>/dev/null || true
 
-    for _menufile in main settings singbox-menu ip-menu catalog-menu web-menu; do
+    for _menufile in main settings singbox-menu ip-menu catalog-menu exits-menu web-menu; do
         _fetch_module "$REPO_URL/menus/${_menufile}.sh" "$WARPER_MENUS/${_menufile}.sh" "menus/${_menufile}.sh" || exit 1
     done
 
@@ -175,6 +191,7 @@ for _lib in \
     "$WARPER_LIB/domains-resolve.sh" \
     "$WARPER_LIB/singbox.sh" \
     "$WARPER_LIB/outbound.sh" \
+    "$WARPER_LIB/exits.sh" \
     "$WARPER_LIB/kresd.sh" \
     "$WARPER_LIB/warp-keys.sh" \
     "$WARPER_LIB/wg.sh" \
@@ -188,6 +205,7 @@ for _lib in \
     "$WARPER_MENUS/singbox-menu.sh" \
     "$WARPER_MENUS/ip-menu.sh" \
     "$WARPER_MENUS/catalog-menu.sh" \
+    "$WARPER_MENUS/exits-menu.sh" \
     "$WARPER_MENUS/main.sh"
 do
     if [ ! -f "$_lib" ]; then
@@ -215,6 +233,29 @@ do
     source "$_lib"
 done
 unset _lib _rel_path
+
+# Обязательные Python-помощники (при обновлении со старой версии добираются сразу)
+for _pyhelper in \
+    "$WARPER_LIB/outbound-parse.py" \
+    "$WARPER_LIB/config-build.py"
+do
+    if [ ! -f "$_pyhelper" ]; then
+        _rel_path="${_pyhelper#"$WARPER_DIR"/}"
+        echo -e "${YELLOW}Отсутствует модуль: $_pyhelper — пытаюсь скачать...${NC}" >&2
+        mkdir -p "$(dirname "$_pyhelper")"
+        if curl -fsSL --retry 4 --retry-delay 3 --connect-timeout 15 \
+            "${REPO_URL}/${_rel_path}?t=$(date +%s)" -o "$_pyhelper.tmp"; then
+            mv -f "$_pyhelper.tmp" "$_pyhelper"
+            chmod 755 "$_pyhelper"
+            echo -e "${GREEN}✓ $_rel_path скачан${NC}" >&2
+        else
+            rm -f "$_pyhelper.tmp"
+            echo -e "${RED}Не удалось скачать ${REPO_URL}/${_rel_path}${NC}" >&2
+            [ "${1:-}" = "update" ] || exit 1
+        fi
+    fi
+done
+unset _pyhelper _rel_path
 
 # Опциональные модули
 _opt_module="$WARPER_MENUS/web-menu.sh"
@@ -308,31 +349,69 @@ case "${1:-}" in
         rebuild_master_file
         if is_warper_active; then
             patch_kresd "${2:-}" || exit 1
+            exits_sync_runtime || exit 1
             [ "${KRESD_RESTART_SKIPPED:-0}" = 1 ] \
                 && echo "Список доменов не изменился, kresd не перезапускался (--force — перезапустить)"
             exit 0
         else
             sync_domains
+            if [ -f "$SINGBOX_CONF" ] && ! exits_rules_in_sync; then
+                build_singbox_config_unified >/dev/null 2>&1 || true
+            fi
             echo -e "${GREEN}Домены синхронизированы.${NC}"
         fi
         exit 0
         ;;
-    add)      [ -n "${2:-}" ] || { echo "Использование: warper add DOMAIN"; exit 1; }
-              cli_add_domain "$2"; exit $? ;;
-    remove)   [ -n "${2:-}" ] || { echo "Использование: warper remove DOMAIN"; exit 1; }
-              cli_remove_domain "$2"; exit $? ;;
-    enable)   [ -n "${2:-}" ] || { echo "Использование: warper enable gemini|chatgpt"; exit 1; }
-              cli_enable_list "$2"; exit $? ;;
-    disable)  [ -n "${2:-}" ] || { echo "Использование: warper disable gemini|chatgpt"; exit 1; }
-              cli_disable_list "$2"; exit $? ;;
-    ipadd)    [ -n "${2:-}" ] || { echo "Использование: warper ipadd A.B.C.D/M"; exit 1; }
-              add_ip_range "$2"
-              if is_warper_active; then sync_ip_ranges; fi
-              exit $? ;;
-    ipremove) [ -n "${2:-}" ] || { echo "Использование: warper ipremove A.B.C.D/M"; exit 1; }
-              remove_ip_range "$2"
-              if is_warper_active; then sync_ip_ranges; fi
-              exit $? ;;
+    add)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper add DOMAIN [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit domains "$_EXIT_ARG_ID" add "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_add_domain "$_EXIT_ARG_VAL"; exit $? ;;
+    remove)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper remove DOMAIN [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit domains "$_EXIT_ARG_ID" remove "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_remove_domain "$_EXIT_ARG_VAL"; exit $? ;;
+    enable)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper enable gemini|chatgpt [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit bind-list "$_EXIT_ARG_ID" "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_enable_list "$_EXIT_ARG_VAL"; exit $? ;;
+    disable)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper disable gemini|chatgpt [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit unbind-list "$_EXIT_ARG_ID" "$_EXIT_ARG_VAL"; exit $?
+        fi
+        cli_disable_list "$_EXIT_ARG_VAL"; exit $? ;;
+    ipadd)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper ipadd A.B.C.D/M [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit ips "$_EXIT_ARG_ID" add "$_EXIT_ARG_VAL"; exit $?
+        fi
+        add_ip_range "$_EXIT_ARG_VAL" || exit $?
+        if is_warper_active; then sync_ip_ranges; fi
+        exit $? ;;
+    ipremove)
+        shift
+        _parse_exit_target_args "$@" || { echo "Использование: warper ipremove A.B.C.D/M [--exit ID]" >&2; exit 1; }
+        if [ -n "$_EXIT_ARG_ID" ] && [ "$_EXIT_ARG_ID" != "default" ]; then
+            cli_exit ips "$_EXIT_ARG_ID" remove "$_EXIT_ARG_VAL"; exit $?
+        fi
+        remove_ip_range "$_EXIT_ARG_VAL" || exit $?
+        if is_warper_active; then sync_ip_ranges; fi
+        exit $? ;;
+    exit)
+        shift
+        cli_exit "$@"
+        exit $? ;;
     ipsync)   sync_ip_ranges; exit $? ;;
     iplist)   extract_ip_ranges; exit 0 ;;
     iproutes)

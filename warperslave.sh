@@ -8,7 +8,7 @@ WGCF_DIR="$SLAVE_DIR/wgcf"
 SINGBOX_SLAVE_CONF="/etc/sing-box-slave/config.json"
 SERVICE_NAME="sing-box-slave"
 REPO_URL="https://raw.githubusercontent.com/Liafanx/AZ-WARP/main"
-SB_VERSION="1.14.1"
+SB_VERSION="1.14.12"
 LOCAL_VER=$(cat "$SLAVE_DIR/versionslave" 2>/dev/null | tr -d '\r\n' || echo "0.0.0")
 
 RED='\033[0;31m'
@@ -1491,8 +1491,10 @@ doctor_cmd() {
     doc_mtu=$(get_mtu)
     [ -n "$doc_mtu" ] && echo -e " ${CYAN}!${NC} MTU: $doc_mtu"
 
-    if ! singbox_at_least "$SB_VERSION"; then
-        echo -e " ${YELLOW}!${NC} sing-box $(get_singbox_version || echo '?') старее $SB_VERSION — выход OpenVPN недоступен. Обновить: warperslave singbox upgrade"
+    if ! singbox_at_least 1.14.0; then
+        echo -e " ${YELLOW}!${NC} sing-box $(get_singbox_version || echo '?') старее 1.14.0 — выход OpenVPN недоступен. Обновить: warperslave singbox upgrade"
+    elif ! singbox_at_least "$SB_VERSION"; then
+        echo -e " ${YELLOW}!${NC} Доступно обновление sing-box: $(get_singbox_version || echo '?') → $SB_VERSION. Обновить: warperslave singbox upgrade"
     fi
     check_item "Конфигурация slave существует" "[ -f '$SLAVE_CONF' ]"
     check_item "Конфиг sing-box-slave существует" "[ -f '$SINGBOX_SLAVE_CONF' ]"
@@ -1640,7 +1642,9 @@ show_menu() {
     if [ -n "$(get_mtu)" ]; then
     echo -e " ${CYAN}8.${NC} ⚙️  Изменить MTU"
     fi
-    if [ "$SLAVE_MODE" != "direct" ]; then
+    if [ "$SLAVE_MODE" = "direct" ]; then
+    echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^}, для Direct не действует)"
+    else
     echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^})"
     fi
     echo -e " ${CYAN}D.${NC} 🩺 Диагностика"
@@ -1873,6 +1877,8 @@ while true; do
             _dns_new=tcp
             [ "$DNS_TRANSPORT" = "tcp" ] && _dns_new=udp
             echo -e "\n${CYAN}TCP надёжнее: UDP DNS через туннель выхода у части узлов теряется.${NC}"
+            [ "$SLAVE_MODE" = "direct" ] && \
+                echo -e "${YELLOW}Выход Direct резолвит DNS сам — настройка заработает при выходе через туннель.${NC}"
             read -r -e -p "Переключить на ${_dns_new^^}? [y/N]: " _ans
             [[ "$_ans" =~ ^[Yy]$ ]] && dns_cmd "$_dns_new"
             read -r -p "Нажмите Enter..."

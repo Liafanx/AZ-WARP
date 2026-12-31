@@ -110,7 +110,7 @@ from warper_api import WarperAPI
 w = WarperAPI()
 
 # Версия и статус
-print(w.version)          # "1.5.9"
+print(w.version)          # "1.6.0"
 print(w.is_active())      # True
 
 # Полный статус (JSON)
@@ -351,6 +351,36 @@ AntiZapret отдают чистые CIDR.
 | `web_get_auth_log(lines=30)` | Журнал авторизаций (`data=list[str]`) |
 | `web_update()` | Обновить файлы панели |
 
+### Дополнительные выходы (multi-outbound)
+
+Позволяют направлять отдельные домены, списки, каталоги и CIDR через
+дополнительные выходы (VLESS, Hysteria2, Shadowsocks/Slave, WireGuard,
+OpenVPN, WARP) поверх основного (`default`). Секреты в ответах не возвращаются.
+
+Также методы `add_domain`, `remove_domain`, `enable_list`, `disable_list`,
+`add_ip_range`, `remove_ip_range` принимают необязательный параметр
+`exit_id: str | None = None`.
+
+| Метод | Описание |
+|---|---|
+| `list_exits()` | Список доп. выходов в порядке приоритета (`data=list[dict]`) |
+| `get_exit(exit_id)` | Карточка выхода: метаданные, списки, каталоги, пересечения (`data=dict`) |
+| `add_exit(exit_id, protocol, source, *, name=None, dns=None, dns_transport=None, mtu=None, username=None, password=None, port=None, disabled=False)` | Добавить выход (`vless` / `hy2` / `ss` / `slave` / `wg` / `openvpn` / `warp`) |
+| `update_exit(exit_id, *, protocol=None, source=None, name=None, dns=None, dns_transport=None, mtu=None, username=None, password=None, port=None)` | Обновить параметры и/или заменить подключение, сохранив списки |
+| `remove_exit(exit_id, keep_files=False)` | Удалить выход (при `keep_files=True` файлы `exits/<id>/*.txt` остаются) |
+| `enable_exit(exit_id)` / `disable_exit(exit_id)` | Включить или выключить выход без удаления файлов |
+| `move_exit(exit_id, position)` | Изменить приоритет (`1..N`, `1` — высший) |
+| `list_exit_domains(exit_id, include_all=False)` | Домены выхода: свои (`False`) или с учётом списков/каталогов (`True`) |
+| `get_exit_domains_text(exit_id)` / `save_exit_domains_text(exit_id, text)` | Чтение и атомарное сохранение `exits/<id>/domains.txt` |
+| `add_exit_domain(exit_id, domain)` / `remove_exit_domain(exit_id, domain)` | Добавить / удалить домен конкретного выхода |
+| `list_exit_ips(exit_id)` | Список CIDR выхода (`data=list[str]`) |
+| `get_exit_ips_text(exit_id)` / `save_exit_ips_text(exit_id, text)` | Чтение и атомарное сохранение `exits/<id>/ip-ranges.txt` |
+| `add_exit_ip(exit_id, cidr)` / `remove_exit_ip(exit_id, cidr)` | Добавить / удалить CIDR конкретного выхода |
+| `bind_exit_list(exit_id, list_name)` / `unbind_exit_list(exit_id, list_name)` | Привязать / отвязать встроенный список (`gemini` / `chatgpt`) |
+| `bind_exit_catalog(exit_id, catalog_name)` / `unbind_exit_catalog(exit_id, catalog_name)` | Привязать / отвязать каталог v2fly |
+| `get_exit_conflicts()` | Список пересечений доменов/CIDR между активными выходами (`data=list[dict]`) |
+| `test_exit(exit_id, url='https://api.ipify.org', timeout=15)` | Проверить связность через изолированный `sing-box` (`data=dict`: ok, ip, http_code, latency_ms, error) |
+
 ### Трафик
 
 | Метод | Описание |
@@ -394,6 +424,7 @@ from warper_api.status import is_active, doctor
     ├── _runner.py       # subprocess-обёртка, WARPER_BIN / WARPER_SUDO
     ├── catalog.py       # каталог доменов
     ├── domains.py       # домены
+    ├── exits.py         # дополнительные выходы (multi-outbound)
     ├── ip_ranges.py     # IP-подсети
     ├── settings.py      # настройки
     ├── singbox.py       # sing-box
@@ -414,7 +445,7 @@ Python API использует CLI `warper` как backend. Это означа
 
 ```python
 import warper_api
-print(warper_api.__version__)  # "1.5.9"
+print(warper_api.__version__)  # "1.6.0"
 ```
 
 

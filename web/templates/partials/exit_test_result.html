@@ -1,0 +1,14 @@
+{# Результат проверки связности выхода (warper exit test) #}
+{% if res.ok %}
+<div class="mt-2 px-3 py-2 rounded-lg bg-emerald-900/30 border border-emerald-700/50 text-xs text-emerald-200 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <span class="font-semibold text-brand-300">✓ Доступен</span>
+    {% if res.ip %}<span>Внешний IP: <strong class="font-mono text-emerald-100">{{ res.ip }}</strong></span>{% endif %}
+    {% if res.http_code %}<span class="font-mono opacity-80">HTTP {{ res.http_code }}</span>{% endif %}
+    {% if res.latency_ms is not none %}<span class="font-mono opacity-80">{{ res.latency_ms }} мс</span>{% endif %}
+</div>
+{% else %}
+<div class="mt-2 px-3 py-2 rounded-lg bg-red-900/30 border border-red-700/50 text-xs text-red-200">
+    <span class="font-semibold text-red-300">✕ Недоступен</span>
+    {% if res.error %}<span class="ml-1.5 opacity-90 break-all">{{ res.error }}</span>{% endif %}
+</div>
+{% endif %}

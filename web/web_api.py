@@ -17,8 +17,8 @@ import time as _time
 from typing import Any
 
 # Добавляем путь к warper_api пакету
-_PY_PATH = "/root/warper/py"
-if _PY_PATH not in sys.path:
+_PY_PATH = os.environ.get("WARPER_PY_PATH", "/root/warper/py")
+if _PY_PATH and _PY_PATH not in sys.path:
     sys.path.insert(0, _PY_PATH)
 
 from warper_api import WarperAPI
@@ -30,6 +30,11 @@ _status_cache: dict[str, Any] = {"ts": 0, "data": None}
 _STATUS_CACHE_TTL = 10
 
 # ===== Адаптер: WarperResult → tuple/dict для Flask =====
+
+def _invalidate_status_cache() -> None:
+    _status_cache["ts"] = 0
+    _status_cache["data"] = None
+
 
 def _to_tuple(result) -> tuple[bool, str]:
     """Конвертирует WarperResult в (ok, message) для _result_partial()."""
@@ -369,6 +374,179 @@ def upload_wg_config(filename: str, content: str) -> tuple[bool, str, str]:
     return True, f"Конфиг сохранён: {target_path}", target_path
 
 
+def upload_warp_config(filename: str, content: str) -> tuple[bool, str, str]:
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(filename))
+    if not safe_name.endswith(".conf"):
+        safe_name += ".conf"
+
+    if "[Interface]" not in content or "PrivateKey" not in content or "[Peer]" not in content:
+        return False, "Файл не похож на WARP/WireGuard конфиг", ""
+
+    target_path = os.path.join("/root/warper", safe_name)
+    try:
+        with open(target_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(target_path, 0o600)
+    except OSError as e:
+        return False, f"Ошибка сохранения: {e}", ""
+
+    return True, f"Конфиг сохранён: {target_path}", target_path
+
+
+# =====================================================================
+#  Дополнительные выходы (multi-outbound)
+# =====================================================================
+
+def list_exits() -> list[dict[str, Any]]:
+    result = _api.list_exits()
+    return result.data if result.ok and isinstance(result.data, list) else []
+
+
+def get_exit(exit_id: str) -> dict[str, Any] | None:
+    result = _api.get_exit(exit_id)
+    return result.data if result.ok and isinstance(result.data, dict) else None
+
+
+def get_exit_conflicts() -> list[dict[str, Any]]:
+    result = _api.get_exit_conflicts()
+    return result.data if result.ok and isinstance(result.data, list) else []
+
+
+def add_exit(
+    exit_id: str,
+    protocol: str,
+    source: str,
+    *,
+    name: str | None = None,
+    dns: str | None = None,
+    dns_transport: str | None = None,
+    mtu: int | str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    port: int | str | None = None,
+    disabled: bool = False,
+) -> tuple[bool, str]:
+    res = _api.add_exit(
+        exit_id,
+        protocol,
+        source,
+        name=name,
+        dns=dns,
+        dns_transport=dns_transport,
+        mtu=mtu,
+        username=username,
+        password=password,
+        port=port,
+        disabled=disabled,
+    )
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def update_exit(
+    exit_id: str,
+    *,
+    protocol: str | None = None,
+    source: str | None = None,
+    name: str | None = None,
+    dns: str | None = None,
+    dns_transport: str | None = None,
+    mtu: int | str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    port: int | str | None = None,
+) -> tuple[bool, str]:
+    res = _api.update_exit(
+        exit_id,
+        protocol=protocol,
+        source=source,
+        name=name,
+        dns=dns,
+        dns_transport=dns_transport,
+        mtu=mtu,
+        username=username,
+        password=password,
+        port=port,
+    )
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def remove_exit(exit_id: str, keep_files: bool = False) -> tuple[bool, str]:
+    res = _api.remove_exit(exit_id, keep_files=keep_files)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit(exit_id: str, enable: bool) -> tuple[bool, str]:
+    res = _api.enable_exit(exit_id) if enable else _api.disable_exit(exit_id)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def move_exit(exit_id: str, position: int) -> tuple[bool, str]:
+    res = _api.move_exit(exit_id, position)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def get_exit_domains_text(exit_id: str) -> str:
+    res = _api.get_exit_domains_text(exit_id)
+    return res.data if res.ok and isinstance(res.data, str) else ""
+
+
+def save_exit_domains_text(exit_id: str, text: str) -> tuple[bool, str]:
+    res = _api.save_exit_domains_text(exit_id, text)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def get_exit_ips_text(exit_id: str) -> str:
+    res = _api.get_exit_ips_text(exit_id)
+    return res.data if res.ok and isinstance(res.data, str) else ""
+
+
+def save_exit_ips_text(exit_id: str, text: str) -> tuple[bool, str]:
+    res = _api.save_exit_ips_text(exit_id, text)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit_list(exit_id: str, list_name: str, enable: bool) -> tuple[bool, str]:
+    res = _api.bind_exit_list(exit_id, list_name) if enable else _api.unbind_exit_list(exit_id, list_name)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[bool, str]:
+    res = _api.bind_exit_catalog(exit_id, catalog_name) if enable else _api.unbind_exit_catalog(exit_id, catalog_name)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
+    res = _api.test_exit(exit_id, url=url, timeout=timeout)
+    if isinstance(res.data, dict):
+        return res.data
+    return {
+        "id": exit_id,
+        "ok": res.ok,
+        "ip": None,
+        "http_code": None,
+        "latency_ms": None,
+        "error": None if res.ok else res.message,
+    }
+
+
 def switch_to_proxy(mode: str, link: str) -> tuple[bool, str]:
     """VLESS или Hysteria2 по share-ссылке."""
     if mode == "vless":
@@ -415,6 +593,179 @@ def upload_ovpn_config(filename: str, content: str) -> tuple[bool, str, str]:
         return False, f"Ошибка сохранения: {e}", ""
 
     return True, f"Конфиг сохранён: {target_path}", target_path
+
+
+def upload_warp_config(filename: str, content: str) -> tuple[bool, str, str]:
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(filename))
+    if not safe_name.endswith(".conf"):
+        safe_name += ".conf"
+
+    if "[Interface]" not in content or "PrivateKey" not in content or "[Peer]" not in content:
+        return False, "Файл не похож на WARP/WireGuard конфиг", ""
+
+    target_path = os.path.join("/root/warper", safe_name)
+    try:
+        with open(target_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(target_path, 0o600)
+    except OSError as e:
+        return False, f"Ошибка сохранения: {e}", ""
+
+    return True, f"Конфиг сохранён: {target_path}", target_path
+
+
+# =====================================================================
+#  Дополнительные выходы (multi-outbound)
+# =====================================================================
+
+def list_exits() -> list[dict[str, Any]]:
+    result = _api.list_exits()
+    return result.data if result.ok and isinstance(result.data, list) else []
+
+
+def get_exit(exit_id: str) -> dict[str, Any] | None:
+    result = _api.get_exit(exit_id)
+    return result.data if result.ok and isinstance(result.data, dict) else None
+
+
+def get_exit_conflicts() -> list[dict[str, Any]]:
+    result = _api.get_exit_conflicts()
+    return result.data if result.ok and isinstance(result.data, list) else []
+
+
+def add_exit(
+    exit_id: str,
+    protocol: str,
+    source: str,
+    *,
+    name: str | None = None,
+    dns: str | None = None,
+    dns_transport: str | None = None,
+    mtu: int | str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    port: int | str | None = None,
+    disabled: bool = False,
+) -> tuple[bool, str]:
+    res = _api.add_exit(
+        exit_id,
+        protocol,
+        source,
+        name=name,
+        dns=dns,
+        dns_transport=dns_transport,
+        mtu=mtu,
+        username=username,
+        password=password,
+        port=port,
+        disabled=disabled,
+    )
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def update_exit(
+    exit_id: str,
+    *,
+    protocol: str | None = None,
+    source: str | None = None,
+    name: str | None = None,
+    dns: str | None = None,
+    dns_transport: str | None = None,
+    mtu: int | str | None = None,
+    username: str | None = None,
+    password: str | None = None,
+    port: int | str | None = None,
+) -> tuple[bool, str]:
+    res = _api.update_exit(
+        exit_id,
+        protocol=protocol,
+        source=source,
+        name=name,
+        dns=dns,
+        dns_transport=dns_transport,
+        mtu=mtu,
+        username=username,
+        password=password,
+        port=port,
+    )
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def remove_exit(exit_id: str, keep_files: bool = False) -> tuple[bool, str]:
+    res = _api.remove_exit(exit_id, keep_files=keep_files)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit(exit_id: str, enable: bool) -> tuple[bool, str]:
+    res = _api.enable_exit(exit_id) if enable else _api.disable_exit(exit_id)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def move_exit(exit_id: str, position: int) -> tuple[bool, str]:
+    res = _api.move_exit(exit_id, position)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def get_exit_domains_text(exit_id: str) -> str:
+    res = _api.get_exit_domains_text(exit_id)
+    return res.data if res.ok and isinstance(res.data, str) else ""
+
+
+def save_exit_domains_text(exit_id: str, text: str) -> tuple[bool, str]:
+    res = _api.save_exit_domains_text(exit_id, text)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def get_exit_ips_text(exit_id: str) -> str:
+    res = _api.get_exit_ips_text(exit_id)
+    return res.data if res.ok and isinstance(res.data, str) else ""
+
+
+def save_exit_ips_text(exit_id: str, text: str) -> tuple[bool, str]:
+    res = _api.save_exit_ips_text(exit_id, text)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit_list(exit_id: str, list_name: str, enable: bool) -> tuple[bool, str]:
+    res = _api.bind_exit_list(exit_id, list_name) if enable else _api.unbind_exit_list(exit_id, list_name)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[bool, str]:
+    res = _api.bind_exit_catalog(exit_id, catalog_name) if enable else _api.unbind_exit_catalog(exit_id, catalog_name)
+    if res.ok:
+        _invalidate_status_cache()
+    return _to_tuple(res)
+
+
+def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
+    res = _api.test_exit(exit_id, url=url, timeout=timeout)
+    if isinstance(res.data, dict):
+        return res.data
+    return {
+        "id": exit_id,
+        "ok": res.ok,
+        "ip": None,
+        "http_code": None,
+        "latency_ms": None,
+        "error": None if res.ok else res.message,
+    }
 
 
 # =====================================================================

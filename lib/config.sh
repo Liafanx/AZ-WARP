@@ -155,30 +155,45 @@ save_wg_config() {
 # ===== Определение клиентских подсетей AntiZapret =====
 
 # Читает /root/antizapret/setup и определяет:
-# AZ_CLIENT_NET   — подсеть AntiZapret-клиентов (*.29.0.0/16)
+# AZ_CLIENT_NET      — подсеть AntiZapret-клиентов (*.29.0.0/16)
 # FULLVPN_CLIENT_NET — подсеть FullVPN-клиентов (*.28.0.0/16)
-# ALL_CLIENT_NET  — объединённая подсеть (*.28.0.0/15)
+# ALL_CLIENT_NET     — объединённая подсеть (*.28.0.0/15)
+# AZ_FAKE_NET        — fake-IP подсеть AntiZapret (*.0.0/15)
 detect_client_subnets() {
-    local setup_file="/root/antizapret/setup"
+    local setup_file="${AZ_SETUP_FILE:-/root/antizapret/setup}"
     local client_prefix="10"
+    local fake_prefix="198.18"
 
     if [ -f "$setup_file" ]; then
-        local alt_client_ip=""
+        local alt_client_ip="" custom_client_ip=""
         alt_client_ip=$(grep -E '^ALTERNATIVE_CLIENT_IP=' "$setup_file" 2>/dev/null \
-            | cut -d'=' -f2 | tr -d '"'\''[:space:]')
-
-        local custom_client_ip=""
+            | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
         custom_client_ip=$(grep -E '^CLIENT_IP=' "$setup_file" 2>/dev/null \
-            | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+            | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
 
+        # Логика 1-в-1 с up.sh / parse.sh актуального AntiZapret:
+        # CLIENT_IP учитывается только при ALTERNATIVE_CLIENT_IP=y.
         if [ "$alt_client_ip" = "y" ]; then
             client_prefix="${custom_client_ip:-172}"
         else
-            client_prefix="${custom_client_ip:-10}"
+            client_prefix="10"
+        fi
+
+        local alt_fake_ip="" custom_fake_ip=""
+        alt_fake_ip=$(grep -E '^ALTERNATIVE_FAKE_IP=' "$setup_file" 2>/dev/null \
+            | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+        custom_fake_ip=$(grep -E '^FAKE_IP=' "$setup_file" 2>/dev/null \
+            | tail -n1 | cut -d'=' -f2 | tr -d '"'\''[:space:]')
+
+        if [ "$alt_fake_ip" = "n" ]; then
+            fake_prefix="${client_prefix}.30"
+        else
+            fake_prefix="${custom_fake_ip:-198.18}"
         fi
     fi
 
     AZ_CLIENT_NET="${client_prefix}.29.0.0/16"
     FULLVPN_CLIENT_NET="${client_prefix}.28.0.0/16"
     ALL_CLIENT_NET="${client_prefix}.28.0.0/15"
+    AZ_FAKE_NET="${fake_prefix}.0.0/15"
 }

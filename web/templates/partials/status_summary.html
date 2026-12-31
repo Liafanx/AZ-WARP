@@ -170,6 +170,18 @@
                     </span>
                 </div>
             {% endif %}
+            {% set extra_exits = status.get('exits') or [] %}
+            {% set enabled_exits = extra_exits|selectattr('enabled')|list %}
+            <div class="flex justify-between pt-1.5 mt-1.5 border-t border-emerald-900/30">
+                <span class="text-emerald-400/70">Доп. выходы</span>
+                <a href="{{ url_for('exits_page') }}" class="text-xs text-brand-400 hover:text-brand-300 font-medium">
+                    {% if extra_exits|length > 0 %}
+                        {{ enabled_exits|length }}/{{ extra_exits|length }} вкл →
+                    {% else %}
+                        настроить →
+                    {% endif %}
+                </a>
+            </div>
         </div>
     </div>
 
@@ -288,9 +300,9 @@
     <div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
         <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-3">Навигация</div>
         <div class="grid grid-cols-2 gap-2 text-sm">
+            <a href="{{ url_for('exits_page') }}" class="px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-emerald-200 transition">⇄ Доп. выходы</a>
             <a href="{{ url_for('logs_page') }}" class="px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-emerald-200 transition">📄 Логи</a>
             <a href="{{ url_for('diagnostics_page') }}" class="px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-emerald-200 transition">⚕ Диагностика</a>
-            <a href="{{ url_for('singbox_page') }}" class="px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-emerald-200 transition">⚙ sing-box</a>
             <a href="{{ url_for('settings_page') }}" class="px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-emerald-200 transition">✱ Настройки</a>
         </div>
     </div>

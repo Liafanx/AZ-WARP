@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+
+{% block title %}Доп. выходы{% endblock %}
+{% block heading %}Дополнительные выходы (Multi-Outbound){% endblock %}
+
+{% block content %}
+
+<!-- ===== Верхняя панель: default-выход и действия ===== -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
+
+    <!-- Выход по умолчанию -->
+    <div class="lg:col-span-2 bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
+        <div class="flex items-start justify-between gap-4">
+            <div>
+                <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-1">
+                    Выход по умолчанию (default)
+                </div>
+                <div class="text-lg font-bold text-emerald-100">
+                    {{ status.outbound_label or status.outbound_mode|upper }}
+                </div>
+                <p class="text-xs text-emerald-400/70 mt-1.5">
+                    Весь трафик из основных списков (Домены / IP-подсети), не попавший в правила доп. выходов ниже,
+                    идёт через выход по умолчанию.
+                </p>
+            </div>
+            <a href="{{ url_for('settings_page') }}"
+               class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded-lg transition flex-shrink-0">
+                Сменить режим →
+            </a>
+        </div>
+    </div>
+
+    <!-- Быстрые действия -->
+    <div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5 flex flex-col justify-between gap-2">
+        <button type="button"
+                onclick="openAddExitModal()"
+                class="w-full px-4 py-2.5 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition shadow-lg shadow-brand-900/40">
+            + Добавить выход
+        </button>
+        <button type="button"
+                hx-post="{{ url_for('htmx_domain_sync') }}"
+                hx-swap="none"
+                class="w-full px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-sm text-emerald-200 transition">
+            ↻ Синхронизировать правила
+        </button>
+    </div>
+</div>
+
+<!-- ===== Список дополнительных выходов (HTMX) ===== -->
+<div id="exits-list-container"
+     hx-get="{{ url_for('htmx_exits_list') }}"
+     hx-trigger="load, refreshExits from:body"
+     hx-swap="innerHTML">
+    <div class="bg-surface-900/40 border border-emerald-900/30 rounded-xl p-6 text-sm text-emerald-500/70">
+        Загрузка выходов...
+    </div>
+</div>
+
+
+<!-- ===== Модалка: добавить новый выход ===== -->
+<div id="modal-exit-add" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+    <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col">
+        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between flex-shrink-0">
+            <h3 class="text-lg font-semibold text-emerald-100">Новый дополнительный выход</h3>
+            <button type="button" onclick="closeModal('modal-exit-add')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+        </div>
+
+        <form id="form-exit-add"
+              hx-post="{{ url_for('htmx_exit_add') }}"
+              hx-encoding="multipart/form-data"
+              hx-swap="none"
+              hx-on::after-request="if(event.detail.successful){closeModal('modal-exit-add'); this.reset(); toggleExitProtoFields('add', 'vless');}"
+              class="p-6 space-y-4 overflow-y-auto scroll-thin">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">ID выхода <span class="text-red-400">*</span></label>
+                    <input type="text" name="exit_id" required pattern="[a-z0-9][a-z0-9_-]{0,31}"
+                           placeholder="slave1, proton, wg_eu"
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    <p class="text-[11px] text-emerald-500/60 mt-1">Латиница a-z, 0-9, _ и - (до 32 симв.)</p>
+                </div>
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Отображаемое имя</label>
+                    <input type="text" name="name" placeholder="Опционально (из ссылки/файла)"
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs text-emerald-300 mb-1">Протокол</label>
+                <select name="protocol" id="add-exit-protocol"
+                        onchange="toggleExitProtoFields('add', this.value)"
+                        class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
+                    <option value="vless">VLESS / VLESS+Reality (ссылка vless://)</option>
+                    <option value="hy2">Hysteria2 (ссылка hy2://)</option>
+                    <option value="ss">Shadowsocks / Slave (ss:// или сервер + порт + ключ)</option>
+                    <option value="wg">WireGuard (.conf)</option>
+                    <option value="openvpn">OpenVPN (.ovpn — ProtonVPN и др.)</option>
+                    <option value="warp">Cloudflare WARP (.conf / wgcf)</option>
+                </select>
+            </div>
+
+            <!-- VLESS / HY2 -->
+            <div data-proto-box="add" data-protos="vless hy2" class="space-y-2">
+                <label class="block text-xs text-emerald-300">Share-ссылка (можно из <span class="font-mono">warperslave link</span>)</label>
+                <input type="text" name="link" placeholder="vless://... или hy2://..."
+                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+            </div>
+
+            <!-- Shadowsocks / Slave -->
+            <div data-proto-box="add" data-protos="ss" class="hidden space-y-3">
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Ссылка ss://</label>
+                    <input type="text" name="ss_link" placeholder="ss://..."
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                </div>
+                <div class="text-center text-[11px] text-emerald-500/60">— или введите параметры вручную —</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input type="text" name="ss_server" placeholder="IP / домен"
+                           class="sm:col-span-2 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    <input type="number" name="ss_port" placeholder="8444" value="8444" min="1" max="65535"
+                           class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                </div>
+                <input type="password" name="ss_password" placeholder="Ключ Shadowsocks (2022-blake3-aes-128-gcm)"
+                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+            </div>
+
+            <!-- WireGuard -->
+            <div data-proto-box="add" data-protos="wg" class="hidden space-y-3">
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Выбрать .conf на сервере</label>
+                    <select name="wg_conf_path"
+                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                        <option value="">— выберите или загрузите файл ниже —</option>
+                        {% for cfg in wg_configs %}
+                            <option value="{{ cfg.path }}">{{ cfg.path }} ({{ cfg.endpoint }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить новый .conf</label>
+                    <input type="file" name="wg_file" accept=".conf,text/plain"
+                           class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
+                </div>
+            </div>
+
+            <!-- OpenVPN -->
+            <div data-proto-box="add" data-protos="openvpn" class="hidden space-y-3">
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Выбрать .ovpn на сервере</label>
+                    <select name="ovpn_conf_path"
+                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                        <option value="">— выберите или загрузите файл ниже —</option>
+                        {% for cfg in ovpn_configs %}
+                            <option value="{{ cfg.path }}">{{ cfg.name }} ({{ cfg.server }}){% if cfg.needs_auth %} [auth]{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить новый .ovpn</label>
+                    <input type="file" name="ovpn_file" accept=".ovpn,.conf,text/plain"
+                           class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input type="text" name="ovpn_username" placeholder="Логин (если auth-user-pass)"
+                           class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
+                    <input type="password" name="ovpn_password" placeholder="Пароль OpenVPN"
+                           class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
+                </div>
+            </div>
+
+            <!-- WARP -->
+            <div data-proto-box="add" data-protos="warp" class="hidden space-y-3">
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Источник WARP-ключей</label>
+                    <select name="warp_source"
+                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                        <option value="wgcf">wgcf (локальный wgcf-profile.conf)</option>
+                        <option value="system">system (AntiZapret warp.conf)</option>
+                        <option value="root">root (/root/wgcf-profile.conf)</option>
+                        {% for k in warp_keys %}
+                            <option value="{{ k.path }}">{{ k.path }} ({{ k.address }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить .conf файл WARP</label>
+                    <input type="file" name="warp_file" accept=".conf,text/plain"
+                           class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
+                </div>
+            </div>
+
+            <!-- Доп. настройки L3-туннеля (WG / OpenVPN / WARP) -->
+            <div data-proto-box="add" data-protos="wg openvpn warp" class="hidden p-3 bg-surface-950/70 border border-emerald-900/30 rounded-lg space-y-2">
+                <div class="text-xs font-semibold text-emerald-300">Параметры L3-туннеля (опционально)</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                        <label class="block text-[11px] text-emerald-400/70 mb-1">DNS IPv4</label>
+                        <input type="text" name="dns" placeholder="1.1.1.1"
+                               class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-emerald-400/70 mb-1">DNS транспорт</label>
+                        <select name="dns_transport"
+                                class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs focus:border-brand-500 focus:outline-none">
+                            <option value="">Общий ({{ ((status.get('singbox') or {}).get('dns_transport') or 'tcp')|upper }})</option>
+                            <option value="tcp">TCP</option>
+                            <option value="udp">UDP</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] text-emerald-400/70 mb-1">MTU (1280-1500)</label>
+                        <input type="number" name="mtu" min="1280" max="1500" placeholder="авто"
+                               class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
+                    </div>
+                </div>
+            </div>
+
+            <label class="flex items-center gap-2 text-sm text-emerald-200 cursor-pointer">
+                <input type="hidden" name="enabled_present" value="1">
+                <input type="checkbox" name="enabled" value="1" checked class="rounded border-emerald-700 bg-surface-950 text-brand-500">
+                <span>Включить выход сразу после добавления</span>
+            </label>
+
+            <div class="flex justify-end gap-2 pt-3 border-t border-emerald-900/40">
+                <button type="button" onclick="closeModal('modal-exit-add')"
+                        class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
+                <button type="submit"
+                        class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
+                    <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                    Добавить выход
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+
+<!-- ===== Модалка: маршруты и настройки выбранного выхода ===== -->
+<div id="modal-exit-detail" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+    <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col">
+        <div id="exit-detail-body" class="flex-1 overflow-y-auto scroll-thin">
+            <div class="p-8 text-center text-sm text-emerald-400/70">Загрузка...</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    window._currentExitDetailId = null;
+    window._currentExitDetailTab = 'domains';
+
+    function openAddExitModal() {
+        const sel = document.getElementById('add-exit-protocol');
+        toggleExitProtoFields('add', sel ? sel.value : 'vless');
+        openModal('modal-exit-add');
+    }
+
+    function toggleExitProtoFields(prefix, proto) {
+        const boxes = document.querySelectorAll('[data-proto-box="' + prefix + '"]');
+        boxes.forEach(function(el) {
+            const list = (el.getAttribute('data-protos') || '').split(/\s+/);
+            if (list.indexOf(proto) !== -1) {
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        });
+    }
+
+    function openExitDetail(exitId) {
+        window._currentExitDetailId = exitId;
+        window._currentExitDetailTab = 'domains';
+        openModal('modal-exit-detail');
+        htmx.ajax('GET', '/htmx/exits/' + encodeURIComponent(exitId) + '/detail', {
+            target: '#exit-detail-body',
+            swap: 'innerHTML'
+        });
+    }
+
+    function switchExitDetailTab(tabName) {
+        window._currentExitDetailTab = tabName;
+        document.querySelectorAll('[data-exit-tab-btn]').forEach(function(btn) {
+            const active = btn.getAttribute('data-exit-tab-btn') === tabName;
+            btn.classList.toggle('bg-brand-700/30', active);
+            btn.classList.toggle('text-emerald-100', active);
+            btn.classList.toggle('border-brand-600/50', active);
+            btn.classList.toggle('text-emerald-400/70', !active);
+            btn.classList.toggle('border-transparent', !active);
+        });
+        document.querySelectorAll('[data-exit-tab-panel]').forEach(function(panel) {
+            const active = panel.getAttribute('data-exit-tab-panel') === tabName;
+            panel.classList.toggle('hidden', !active);
+        });
+    }
+
+    document.body.addEventListener('refreshExitDetail', function() {
+        const modal = document.getElementById('modal-exit-detail');
+        if (window._currentExitDetailId && modal && !modal.classList.contains('hidden')) {
+            const savedTab = window._currentExitDetailTab || 'domains';
+            htmx.ajax('GET', '/htmx/exits/' + encodeURIComponent(window._currentExitDetailId) + '/detail', {
+                target: '#exit-detail-body',
+                swap: 'innerHTML'
+            }).then(function() {
+                switchExitDetailTab(savedTab);
+            });
+        }
+    });
+</script>
+
+{% endblock %}

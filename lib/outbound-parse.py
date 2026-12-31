@@ -6,6 +6,7 @@
     outbound-parse.py ss     LINK [--any-method]
     outbound-parse.py ovpn   FILE [--user U] [--pass P]
     outbound-parse.py wg     FILE
+    outbound-parse.py warp   FILE
 
 Печатает JSON: protocol, kind (outbound|endpoint), server, port, name,
 source, warnings, object. Ошибка — текст в stderr и код 1.
@@ -663,6 +664,93 @@ def parse_wg(path):
     return out
 
 
+
+
+WARP_DEFAULT_ENDPOINT_HOST = "162.159.192.1"
+WARP_DEFAULT_ENDPOINT_PORT = 2408
+WARP_DEFAULT_PUBLIC_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
+
+
+def parse_warp(path):
+    """Разбирает wgcf-profile.conf или системный warp*.conf в WireGuard endpoint WARP."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            raw_text = f.read()
+    except OSError as e:
+        fail(f"не удалось прочитать {path}: {e.strerror}")
+
+    iface, peer = {}, {}
+    addresses = []
+    cur = None
+    for raw in raw_text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("["):
+            cur = line.strip("[]").strip().lower()
+            continue
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().lower()
+        value = value.strip()
+        if cur == "interface":
+            if key == "address":
+                for part in value.split(","):
+                    part = part.strip()
+                    if part:
+                        addresses.append(part)
+            else:
+                iface.setdefault(key, value)
+        elif cur == "peer":
+            peer.setdefault(key, value)
+
+    priv_key = wg_key(iface.get("privatekey"), "PrivateKey")
+    ipv4_addr = None
+    for a in addresses:
+        if ":" not in a:
+            ipv4_addr = a if "/" in a else f"{a}/32"
+            break
+    if not ipv4_addr:
+        ipv4_addr = "172.16.0.2/32"
+
+    pub_key = wg_key(peer.get("publickey") or WARP_DEFAULT_PUBLIC_KEY, "PublicKey")
+    endpoint = peer.get("endpoint", "")
+    host, port = WARP_DEFAULT_ENDPOINT_HOST, WARP_DEFAULT_ENDPOINT_PORT
+    if endpoint:
+        ep_host, ep_port_s = split_host_port(endpoint)
+        if ep_host.lower() != "engage.cloudflareclient.com":
+            host = check_host(ep_host)
+        if ep_port_s:
+            port = check_port(ep_port_s)
+
+    mtu = 1420
+    if iface.get("mtu", "").isdigit():
+        m = int(iface["mtu"])
+        if 1280 <= m <= 1500:
+            mtu = m
+
+    ep = {
+        "type": "wireguard",
+        "tag": TAG,
+        "system": False,
+        "mtu": mtu,
+        "address": [ipv4_addr],
+        "private_key": priv_key,
+        "peers": [
+            {
+                "address": host,
+                "port": port,
+                "public_key": pub_key,
+                "allowed_ips": ["0.0.0.0/0"],
+                "reserved": [0, 0, 0],
+            }
+        ],
+    }
+    name = os.path.splitext(os.path.basename(path))[0]
+    return result("warp", "endpoint", host, port, name, os.path.abspath(path), ep, [])
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__, file=sys.stderr)
@@ -677,6 +765,8 @@ def main(argv):
             out = parse_ss(target, "--any-method" in argv[3:])
         elif kind == "wg":
             out = parse_wg(target)
+        elif kind == "warp":
+            out = parse_warp(target)
         elif kind == "ovpn":
             user = password = None
             rest = argv[3:]
