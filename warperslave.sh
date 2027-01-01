@@ -1585,55 +1585,80 @@ MENU_REMOTE_VER="$LOCAL_VER"
 show_menu() {
     load_config
     clear
-    local sb_status pub_ip REMOTE_VER VER_STR log_level mtu_display mtu_raw
+    local sb_status mode_display pub_ip
+    local REMOTE_VER
     REMOTE_VER=$(get_remote_version)
 
     if systemctl is-active --quiet "$SERVICE_NAME"; then
-        sb_status="${GREEN}запущен${NC}"
+        sb_status="${GREEN}🟢 запущен${NC}"
     else
-        sb_status="${RED}остановлен${NC}"
+        sb_status="${RED}🔴 остановлен${NC}"
     fi
+    mode_display="${CYAN}$(exit_label)${NC}"
     pub_ip=$(get_local_public_ipv4 || echo "n/a")
 
+    local VER_STR
     MENU_UPDATE_AVAILABLE=false
     if version_gt "$REMOTE_VER" "$LOCAL_VER"; then
-        VER_STR="${YELLOW}$LOCAL_VER${NC} (доступна ${GREEN}$REMOTE_VER${NC})"
+        VER_STR="${YELLOW}$LOCAL_VER${NC} (📦 Доступно: ${GREEN}$REMOTE_VER${NC})"
         MENU_UPDATE_AVAILABLE=true
         MENU_REMOTE_VER="$REMOTE_VER"
     else
-        VER_STR="${GREEN}$LOCAL_VER${NC}"
+        VER_STR="${GREEN}$LOCAL_VER${NC} (✅ актуальная)"
     fi
 
+    echo -e "${CYAN}================================================${NC}"
+    echo -e "    🔧 ${YELLOW}WARPERSLAVE — Панель управления${NC} 🔧"
+    echo -e "${CYAN}================================================${NC}"
+    echo -e ""
+    echo -e " 📌 ${CYAN}Версия:${NC}   $VER_STR"
+    echo -e " 📡 ${CYAN}Статус:${NC}   $sb_status"
+    echo -e " 🔀 ${CYAN}Выход:${NC}    $mode_display"
+    echo -e " 🔌 ${CYAN}Порт:${NC}     ${YELLOW}${SLAVE_PORT}${NC}"
+    echo -e " 🔐 ${CYAN}Протокол:${NC} ${YELLOW}$(proto_label)${NC}"
+    local log_level mtu_display
     log_level=$(get_log_level)
-    mtu_raw=$(get_mtu)
-    mtu_display="${mtu_raw:-n/a}"
-
-    echo -e " ${CYAN}WARPERSLAVE${NC} $VER_STR · Статус: $sb_status"
-    echo -e " Выход: ${CYAN}$(exit_label)${NC} | Вход: ${YELLOW}$(proto_label)${NC} :${YELLOW}${SLAVE_PORT}${NC}"
-    echo -e " IP: ${YELLOW}${pub_ip}${NC} | Log: ${YELLOW}${log_level}${NC} | MTU: ${YELLOW}${mtu_display}${NC} | DNS: ${YELLOW}${DNS_TRANSPORT^^}${NC}"
-    [ -n "$LOCAL_PORT" ] && echo -e " Локальный вход: ${YELLOW}127.0.0.1:${LOCAL_PORT}${NC} (SOCKS5/HTTP)"
-    [ "$SLAVE_MODE" = "warp" ] && echo -e " WARP-ключи: ${YELLOW}$(get_warp_source)${NC}"
-    echo -e "${CYAN}--------------------------------------------------------${NC}"
-    echo -e "  ${GREEN}1${NC}  Выход трафика (Direct / WARP / WG / OpenVPN / прокси)"
-    echo -e "  ${CYAN}2${NC}  Изменить порт         ${CYAN}P${NC}  Протокол ($(proto_label))"
-    echo -e "  ${CYAN}3${NC}  Перевыпустить ключи   ${CYAN}4${NC}  Ссылка для master"
-    echo -e "  ${CYAN}L${NC}  Локальный вход        ${CYAN}5${NC}  Перезапустить службу"
-    echo -e "  ${CYAN}6${NC}  Показать логи         ${CYAN}7${NC}  Уровень логов (${log_level})"
-    if [ -n "$mtu_raw" ]; then
-        echo -e "  ${CYAN}8${NC}  Изменить MTU (${mtu_raw})   ${CYAN}N${NC}  DNS через выход (${DNS_TRANSPORT^^})"
-    elif [ "$SLAVE_MODE" = "direct" ]; then
-        echo -e "  ${CYAN}N${NC}  DNS через выход (${DNS_TRANSPORT^^}, для Direct не действует)"
-    else
-        echo -e "  ${CYAN}N${NC}  DNS через выход (${DNS_TRANSPORT^^})"
+    mtu_display=$(get_mtu)
+    [ -z "$mtu_display" ] && mtu_display="n/a"
+    echo -e " 🌐 ${CYAN}IP:${NC}       ${YELLOW}${pub_ip}${NC}"
+    echo -e " ⚙️  ${CYAN}Log:${NC}      ${YELLOW}${log_level}${NC} | MTU: ${YELLOW}${mtu_display}${NC}"
+    [ -n "$LOCAL_PORT" ] && echo -e " 🏠 ${CYAN}Локально:${NC} ${YELLOW}127.0.0.1:${LOCAL_PORT}${NC} (SOCKS5/HTTP)"
+    if [ "$SLAVE_MODE" = "warp" ]; then
+        local warp_src
+        warp_src=$(get_warp_source)
+        echo -e " 🔑 ${CYAN}WARP:${NC}     ${YELLOW}${warp_src}${NC}"
     fi
+    echo -e ""
+    echo -e "${CYAN}------------------------------------------------${NC}"
+    echo -e " ${GREEN}1.${NC} 🔀 Выход трафика (Direct, WARP, WireGuard, OpenVPN, прокси)"
+    echo -e " ${CYAN}2.${NC} 🔌 Изменить порт"
+    echo -e " ${CYAN}P.${NC} 🔐 Протокол подключения (сейчас: $(proto_label))"
+    echo -e " ${CYAN}3.${NC} 🔑 Перевыпустить ключи"
+    echo -e " ${CYAN}4.${NC} 🔗 Ссылка для master"
+    echo -e " ${CYAN}L.${NC} 🏠 Локальный вход для программ на этом сервере"
+    echo -e " ${CYAN}5.${NC} 🔄 Перезапустить службу"
+    echo -e " ${CYAN}6.${NC} 📄 Показать логи"
+    echo -e " ${CYAN}7.${NC} ⚙️  Изменить log level"
+    if [ -n "$(get_mtu)" ]; then
+    echo -e " ${CYAN}8.${NC} ⚙️  Изменить MTU"
+    fi
+    if [ "$SLAVE_MODE" = "direct" ]; then
+    echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^}, для Direct не действует)"
+    else
+    echo -e " ${CYAN}N.${NC} 🌐 DNS через выход (сейчас: ${DNS_TRANSPORT^^})"
+    fi
+    echo -e " ${CYAN}D.${NC} 🩺 Диагностика"
+    echo -e " ${CYAN}S.${NC} 📊 Статус"
+    echo -e "${CYAN}------------------------------------------------${NC}"
     if [ "$MENU_UPDATE_AVAILABLE" = true ]; then
-        echo -e "  ${YELLOW}9${NC}  Обновить до ${GREEN}$MENU_REMOTE_VER${NC}"
+        echo -e " ${YELLOW}9.${NC} ⚡ Обновить до ${GREEN}$MENU_REMOTE_VER${NC}"
     else
-        echo -e "  ${CYAN}9${NC}  Проверить обновления"
+        echo -e " ${CYAN}9.${NC} 🔄 Проверить обновления"
     fi
-    echo -e "  ${CYAN}D${NC}  Диагностика           ${CYAN}S${NC}  Статус"
-    echo -e "  ${CYAN}0${NC}  Выход                 ${RED}U${NC}  Удалить warperslave"
-    echo -e "${CYAN}--------------------------------------------------------${NC}"
+    echo -e "${CYAN}------------------------------------------------${NC}"
+    echo -e " ${RED}U.${NC} 🗑️  Удалить warperslave"
+    echo -e " ${CYAN}0.${NC} 🚪 Выход"
+    echo -e "${CYAN}================================================${NC}"
 }
 
 # Одноразовая миграция установок до 1.1.0: в slave.conf нет SLAVE_PROTO,

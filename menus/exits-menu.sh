@@ -526,10 +526,15 @@ exits_manage_one() {
             toggle_lbl="▶️  Включить выход"
         fi
 
-        echo -e " ${CYAN}ВЫХОД:${NC} ${YELLOW}${id}${NC} (${name}) · ${st_str} · #${pos}/${total}"
-        echo -e " Протокол: ${proto} (${server}:${port})"
-        echo -e " Домены: ${YELLOW}${eff_cnt}${NC} (своих: ${cust_cnt}) | CIDR: ${YELLOW}${ip_cnt}${NC} | Списки: ${lists:-нет}"
-        [ -n "$cats" ] && echo -e " Каталоги: ${cats}"
+        echo -e "${CYAN}================================================${NC}"
+        echo -e "   🔀 ${YELLOW}ВЫХОД: ${id}${NC} (${name})"
+        echo -e "${CYAN}================================================${NC}"
+        echo -e " 📊 ${CYAN}Статус:${NC}     ${st_str} | Приоритет: ${YELLOW}#${pos}/${total}${NC}"
+        echo -e " 🌐 ${CYAN}Протокол:${NC}   ${proto} (${server}:${port})"
+        echo -e " 📁 ${CYAN}Домены:${NC}     ${YELLOW}${eff_cnt}${NC} всего (своих: ${cust_cnt})"
+        echo -e " 🔀 ${CYAN}IP-подсети:${NC} ${YELLOW}${ip_cnt}${NC} CIDR"
+        echo -e " 📦 ${CYAN}Списки:${NC}     ${lists:-нет}"
+        echo -e " 📚 ${CYAN}Каталоги:${NC}   ${cats:-нет}"
         if [ "$conf_cnt" -gt 0 ]; then
             echo -e " ${YELLOW}⚠️  Пересечений с другими выходами: ${conf_cnt}${NC}"
         fi
@@ -695,9 +700,12 @@ exits_menu() {
             sync_str="${YELLOW}⚠️  требуется синхронизация${NC}"
         fi
 
-        echo -e " ${CYAN}ДОПОЛНИТЕЛЬНЫЕ ВЫХОДЫ (MULTI-OUTBOUND)${NC}"
-        echo -e " По умолчанию: $(outbound_mode_label)"
-        echo -e " Выходов: ${YELLOW}${count}${NC} (включено: ${GREEN}${enabled_cnt}${NC}) | Правила: ${sync_str}"
+        echo -e "${CYAN}================================================${NC}"
+        echo -e "   🔀 ${YELLOW}ДОПОЛНИТЕЛЬНЫЕ ВЫХОДЫ (MULTI-OUTBOUND)${NC}"
+        echo -e "${CYAN}================================================${NC}"
+        echo -e " 🎯 ${CYAN}По умолчанию (default):${NC} $(outbound_mode_label)"
+        echo -e " 📊 ${CYAN}Доп. выходов:${NC}           ${YELLOW}${count}${NC} (включено: ${GREEN}${enabled_cnt}${NC})"
+        echo -e " ⚙️  ${CYAN}Правила sing-box:${NC}       ${sync_str}"
         if [ "$warn_cnt" -gt 0 ]; then
             echo -e " ${YELLOW}⚠️  Пересечений правил: ${warn_cnt} (нажмите C для деталей)${NC}"
         fi
@@ -707,7 +715,7 @@ exits_menu() {
         if [ "$count" -eq 0 ]; then
             echo -e " ${YELLOW}Дополнительных выходов пока нет.${NC}"
         else
-            echo -e " ${CYAN}Приоритет (1 = высший; выберите номер):${NC}"
+            echo -e " ${CYAN}Приоритет правил (1 = высший; выберите номер для настройки):${NC}"
             local eid line
             while IFS= read -r eid; do
                 [ -z "$eid" ] && continue

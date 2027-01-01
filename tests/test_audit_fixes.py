@@ -100,7 +100,7 @@ OUTBOUND_PARSER="{REPO_ROOT}/lib/outbound-parse.py"
 CONFIG_BUILDER="{REPO_ROOT}/lib/config-build.py"
 CATALOG_DB="$WARPER_DIR/catalog.json"
 CATALOG_CACHE="$WARPER_DIR/catalog-cache.json"
-LOCAL_VER="1.6.2"
+LOCAL_VER="1.6.3"
 SUBNET="10.224.0.0/16"
 TUN_IP="10.224.0.1/16"
 DNS_TRANSPORT="tcp"
@@ -457,6 +457,77 @@ status_cmd
         self.assertIn("function warperRequestOk", app_js)
         self.assertEqual(app_js.count("addEventListener('DOMContentLoaded', initEventHandlers)"), 1)
         self.assertIn("shell.inert", app_js)
+        self.assertIn("document.body.appendChild(modal)", app_js)
+        self.assertIn("modalInsideShell", app_js)
+
+        # Runtime Node.js verification that opening a modal inside .app-shell
+        # teleports it to document.body so shell.inert ONLY locks background, never the modal!
+        if shutil.which("node"):
+            js_test = r"""
+const fs = require('fs');
+const vm = require('vm');
+function mkEl(id, tag, cls) {
+    return {
+        id: id || '', tagName: tag || 'DIV', children: [], parentElement: null,
+        inert: false, attrs: {}, style: {},
+        classList: {
+            set: new Set((cls || '').split(/\s+/).filter(Boolean)),
+            add(c){ this.set.add(c); }, remove(c){ this.set.delete(c); },
+            contains(c){ return this.set.has(c); },
+            toggle(c, f){ if(f===undefined){ this.set.has(c)?this.set.delete(c):this.set.add(c); } else if(f){ this.set.add(c); } else { this.set.delete(c); } }
+        },
+        appendChild(ch){
+            if(ch.parentElement){ ch.parentElement.children = ch.parentElement.children.filter(x => x !== ch); }
+            ch.parentElement = this; this.children.push(ch); return ch;
+        },
+        contains(target){
+            let cur = target;
+            while(cur){ if(cur === this) return true; cur = cur.parentElement; }
+            return false;
+        },
+        setAttribute(k, v){ this.attrs[k] = String(v); },
+        removeAttribute(k){ delete this.attrs[k]; },
+        hasAttribute(k){ return k in this.attrs; },
+        addEventListener(){}, querySelectorAll(){ return []; }, querySelector(){ return null; }, focus(){}
+    };
+}
+const body = mkEl('', 'BODY');
+const shell = mkEl('', 'DIV', 'app-shell');
+const modal = mkEl('modal-exit-detail', 'DIV', 'hidden');
+body.appendChild(shell);
+shell.appendChild(modal);
+
+const ctx = {
+    console, setTimeout, clearTimeout,
+    HTMLElement: function(){},
+    requestAnimationFrame(fn){ fn(); },
+    window: { innerWidth: 1280, location: { reload(){}, href: '' } },
+    document: {
+        readyState: 'complete', body, activeElement: null,
+        getElementById(id){ return id === 'modal-exit-detail' ? modal : null; },
+        querySelector(sel){ return sel === '.app-shell' ? shell : null; },
+        querySelectorAll(){ return []; },
+        addEventListener(){}, contains(){ return false; }
+    },
+    getComputedStyle(){ return { position: 'static' }; }
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+ctx.openModal('modal-exit-detail');
+if (modal.parentElement !== body) throw new Error('modal was not teleported to body');
+if (shell.contains(modal)) throw new Error('modal is still inside inert .app-shell!');
+if (shell.inert !== true) throw new Error('background .app-shell should be inert');
+if (modal.inert !== false) throw new Error('modal itself must NOT be inert!');
+ctx.closeModal('modal-exit-detail');
+if (shell.inert !== false) throw new Error('background .app-shell must unlock after closeModal');
+console.log('MODAL_PORTAL_OK');
+"""
+            nres = subprocess.run(
+                ["node", "-e", js_test, str(WEB_ROOT / "static" / "app.js")],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(nres.returncode, 0, nres.stderr + nres.stdout)
+            self.assertIn("MODAL_PORTAL_OK", nres.stdout)
 
         exits_html = (WEB_ROOT / "templates" / "exits.html").read_text(encoding="utf-8")
         self.assertIn(r'pattern="[a-z0-9][a-z0-9_\-]{0,31}"', exits_html)
@@ -507,8 +578,8 @@ status_cmd
         web_app_mod.app.config["SESSION_COOKIE_SECURE"] = False
 
         partial_status = {
-            "version": "1.6.2",
-            "remote_version": "1.6.2",
+            "version": "1.6.3",
+            "remote_version": "1.6.3",
             "update_available": False,
             "outbound_mode": "slave",
             "outbound_label": "Slave (203.0.113.10:8444)",
