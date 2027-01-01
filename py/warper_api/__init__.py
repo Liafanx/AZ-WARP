@@ -117,21 +117,19 @@ class WarperAPI:
 
     # ==================== WARPER toggle ====================
 
-    def toggle(self) -> WarperResult:
-        """Включить или выключить WARPER целиком."""
-        return status.toggle()
+    def toggle(self, action: str | None = None) -> WarperResult:
+        """Включить, выключить или переключить WARPER целиком."""
+        return status.toggle(action)
 
     def enable(self) -> WarperResult:
-        """Включить WARPER (если выключен)."""
+        """Включить WARPER полностью (восстанавливает и при частичной работе)."""
         if self.is_active():
             return WarperResult(ok=True, message="WARPER уже активен")
-        return self.toggle()
+        return status.toggle("enable")
 
     def disable(self) -> WarperResult:
-        """Выключить WARPER (если включён)."""
-        if not self.is_active():
-            return WarperResult(ok=True, message="WARPER уже выключен")
-        return self.toggle()
+        """Выключить WARPER полностью (останавливает и при частичной работе)."""
+        return status.toggle("disable")
 
     # ==================== Домены ====================
 

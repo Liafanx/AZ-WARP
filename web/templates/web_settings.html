@@ -63,12 +63,12 @@
 
         <form hx-post="{{ url_for('htmx_credentials') }}"
               hx-swap="none"
-              hx-on::after-request="if(event.detail.successful) this.reset()"
+              hx-on::after-request="if(warperRequestOk(event)) this.reset()"
               class="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
-            <input type="text" name="username" placeholder="Новый логин (3-32 симв.)"
+            <input type="text" name="username" placeholder="Новый логин (3-32 симв.)" aria-label="Новый логин"
                    class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                           text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
-            <input type="password" name="password" placeholder="Новый пароль (мин. 6 симв.)"
+            <input type="password" name="password" placeholder="Новый пароль (мин. 6 симв.)" aria-label="Новый пароль"
                    class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                           text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
             <button type="submit"
@@ -94,13 +94,13 @@
         <form hx-post="{{ url_for('htmx_web_change_port') }}"
               hx-swap="none"
               data-confirm="Изменить внешний порт? Браузер автоматически переключится на новый адрес."
-              class="flex gap-2 max-w-md">
-            <input type="number" name="port" min="1" max="65535"
+              class="flex flex-col sm:flex-row gap-2 max-w-md">
+            <input type="number" name="port" min="1" max="65535" aria-label="Новый внешний порт"
                    placeholder="Новый порт"
-                   class="flex-1 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                   class="flex-1 min-w-0 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                           text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
             <button type="submit"
-                    class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition">
+                    class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex-shrink-0">
                 Изменить порт
             </button>
         </form>
@@ -114,8 +114,8 @@
     <!-- Healthcheck                                                   -->
     <!-- ============================================================ -->
     <section class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
-        <div class="flex items-center justify-between mb-3">
-            <div>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div class="min-w-0">
                 <h2 class="text-base font-semibold text-emerald-200 flex items-center gap-2">
                     <span>🩺</span>
                     <span>Проверка состояния (Healthcheck)</span>
@@ -124,11 +124,12 @@
                     Проверка работоспособности nginx → gunicorn → веб-панели
                 </p>
             </div>
-            <button hx-get="{{ url_for('htmx_web_healthcheck') }}"
+            <button type="button"
+                    hx-get="{{ url_for('htmx_web_healthcheck') }}"
                     hx-target="#web-healthcheck"
                     hx-swap="innerHTML"
                     hx-indicator="this"
-                    class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
+                    class="self-start sm:self-auto px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2 flex-shrink-0">
                 <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
                 <span>🩺 Проверить</span>
             </button>
@@ -143,8 +144,8 @@
     <!-- Активные сессии                                               -->
     <!-- ============================================================ -->
     <section class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
-        <div class="flex items-center justify-between mb-3">
-            <div>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div class="min-w-0">
                 <h2 class="text-base font-semibold text-emerald-200 flex items-center gap-2">
                     <span>👥</span>
                     <span>Активные сессии</span>
@@ -154,10 +155,11 @@
                     поэтому удаление возможно только для всех сразу (путем смены ключа шифрования).
                 </p>
             </div>
-            <button hx-post="{{ url_for('htmx_web_revoke_sessions') }}"
+            <button type="button"
+                    hx-post="{{ url_for('htmx_web_revoke_sessions') }}"
                     hx-swap="none"
                     data-confirm="Сбросить все активные сессии? Все пользователи (включая вас) должны будут войти заново."
-                    class="px-3 py-1.5 bg-red-700/40 hover:bg-red-700 text-red-100 rounded text-xs font-medium transition">
+                    class="self-start sm:self-auto px-3 py-1.5 bg-red-700/40 hover:bg-red-700 text-red-100 rounded text-xs font-medium transition flex-shrink-0">
                 🚪 Выкинуть всех
             </button>
         </div>

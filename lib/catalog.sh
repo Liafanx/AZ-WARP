@@ -298,15 +298,16 @@ catalog_add() {
     if [ -f "$MASTER_FILE" ]; then
         grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$MASTER_FILE" | \
             sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | \
-            tr '[:upper:]' '[:lower:]' | sort -u > "$existing_tmp"
+            tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u > "$existing_tmp"
     else
         : > "$existing_tmp"
     fi
 
-    # Фильтруем: только те домены которых ещё нет
+    # Фильтруем: только те домены которых ещё нет (добавлены именно этим каталогом)
     local new_domains_tmp
     new_domains_tmp=$(mktemp)
-    comm -23 "$domains_tmp" "$existing_tmp" > "$new_domains_tmp"
+    LC_ALL=C sort -u "$domains_tmp" -o "$domains_tmp"
+    LC_ALL=C comm -23 "$domains_tmp" "$existing_tmp" > "$new_domains_tmp"
 
     local new_count skipped_count
     new_count=$(wc -l < "$new_domains_tmp" | tr -d ' ')
@@ -314,25 +315,33 @@ catalog_add() {
 
     rm -f "$existing_tmp"
 
+    local now_iso domains_json added_json
+    now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S")
+    domains_json=$(jq -R . < "$domains_tmp" | jq -s .)
+    if [ -s "$new_domains_tmp" ]; then
+        added_json=$(jq -R . < "$new_domains_tmp" | jq -s .)
+    else
+        added_json='[]'
+    fi
+
     if [ "$new_count" -eq 0 ]; then
         echo -e "${YELLOW}Все $total доменов из '$name' уже есть в списке.${NC}"
 
-        # Всё равно сохраняем в catalog.json чтобы можно было обновлять
-        local now_iso domains_json
-        now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S")
-        domains_json=$(jq -R . < "$domains_tmp" | jq -s .)
-
+        # Сохраняем в catalog.json с пустым added_domains — при удалении каталога
+        # предварительно добавленные вручную домены не будут затронуты.
         local state_tmp
         state_tmp=$(mktemp)
         jq --arg n "$name" \
            --arg ts "$now_iso" \
            --argjson count "$total" \
            --argjson domains "$domains_json" \
+           --argjson added "$added_json" \
            '.installed[$n] = {
                added_at: $ts,
                updated_at: $ts,
                domains_count: $count,
-               domains: $domains
+               domains: $domains,
+               added_domains: $added
            }' "$CATALOG_STATE_FILE" > "$state_tmp"
 
         if [ -s "$state_tmp" ]; then
@@ -346,7 +355,7 @@ catalog_add() {
         return 0
     fi
 
-    # Добавляем в domains.txt
+    # Добавляем в пользовательскую секцию domains.txt (перед встроенными блоками, если они есть)
     local display_name
     display_name=$(echo "$name" | sed 's/\b\(.\)/\u\1/g' 2>/dev/null || echo "$name")
 
@@ -356,22 +365,21 @@ catalog_add() {
         cat "$new_domains_tmp"
     } >> "$MASTER_FILE"
 
-    # Сохраняем все домены (включая уже существовавшие) в catalog.json
-    local now_iso domains_json
-    now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S")
-    domains_json=$(jq -R . < "$domains_tmp" | jq -s .)
-
+    # Сохраняем полный список доменов каталога (для привязки к доп. выходам)
+    # и отдельно added_domains — точный список строк, добавленных этим каталогом.
     local state_tmp
     state_tmp=$(mktemp)
     jq --arg n "$name" \
        --arg ts "$now_iso" \
        --argjson count "$total" \
        --argjson domains "$domains_json" \
+       --argjson added "$added_json" \
        '.installed[$n] = {
            added_at: $ts,
            updated_at: $ts,
            domains_count: $count,
-           domains: $domains
+           domains: $domains,
+           added_domains: $added
        }' "$CATALOG_STATE_FILE" > "$state_tmp"
 
     if [ -s "$state_tmp" ]; then
@@ -392,6 +400,8 @@ catalog_add() {
 }
 
 # Удаляет домены каталога из domains.txt.
+# Удаляются только домены из added_domains (добавленные именно этим каталогом)
+# и не используемые другими установленными каталогами — ручные домены сохраняются.
 catalog_remove() {
     local name="$1"
 
@@ -402,34 +412,54 @@ catalog_remove() {
         return 1
     fi
 
-    # Получаем список доменов этого каталога из state
-    local domains_json
-    domains_json=$(jq -r --arg n "$name" '.installed[$n].domains // [] | .[]' \
-        "$CATALOG_STATE_FILE" 2>/dev/null)
+    # Для записей с added_domains берём именно его (для старых — fallback на domains).
+    # Исключаем домены, которые принадлежат другим установленным каталогам.
+    local domains_to_remove
+    domains_to_remove=$(jq -r --arg n "$name" '
+        ([.installed | to_entries[] | select(.key != $n) | (.value.added_domains // .value.domains // [])[]] | unique) as $other |
+        (.installed[$n] | if has("added_domains") then (.added_domains // []) else (.domains // []) end)
+        | map(select(. as $d | ($other | index($d)) == null))
+        | .[]
+    ' "$CATALOG_STATE_FILE" 2>/dev/null || true)
 
-    if [ -z "$domains_json" ]; then
-        echo -e "${YELLOW}Нет данных о доменах каталога '$name'${NC}"
-    else
-        # Удаляем каждый домен из domains.txt
-        local removed=0
-        while IFS= read -r domain; do
-            [ -z "$domain" ] && continue
-            local escaped
-            escaped=$(echo "$domain" | sed 's/[.[\*^$()+?{|\\]/\\&/g')
-            if grep -qx "[[:space:]]*${escaped}[[:space:]]*" "$MASTER_FILE" 2>/dev/null; then
-                sed -i "/^[[:space:]]*${escaped}[[:space:]]*$/d" "$MASTER_FILE"
-                ((removed+=1))
-            fi
-        done <<< "$domains_json"
+    local removed=0
+    if [ -n "$domains_to_remove" ] && [ -f "$MASTER_FILE" ]; then
+        local rm_tmp out_tmp
+        rm_tmp=$(mktemp)
+        out_tmp=$(mktemp)
+        printf '%s\n' "$domains_to_remove" > "$rm_tmp"
+        awk '
+        NR==FNR { drop[tolower($0)] = 1; next }
+        /^# --- [A-Z0-9_]+ ---$/ { in_block = 1; print; next }
+        /^# --- END [A-Z0-9_]+ ---$/ { in_block = 0; print; next }
+        {
+            if (!in_block) {
+                s = $0
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+                if (tolower(s) in drop) {
+                    removed++
+                    next
+                }
+            }
+            print
+        }
+        END { print removed > "/dev/stderr" }
+        ' "$rm_tmp" "$MASTER_FILE" > "$out_tmp" 2> "${rm_tmp}.cnt"
+        removed=$(cat "${rm_tmp}.cnt" 2>/dev/null || echo 0)
+        mv "$out_tmp" "$MASTER_FILE"
+        rm -f "$rm_tmp" "${rm_tmp}.cnt"
+    fi
 
+    if [ -f "$MASTER_FILE" ]; then
         # Удаляем комментарий каталога
-        sed -i "/^# .*(catalog: ${name})$/d" "$MASTER_FILE"
-
+        local esc_name
+        esc_name=$(printf '%s' "$name" | sed 's/[.[\*^$()+?{|\\\/]/\\&/g')
+        sed -i "/^# .*(catalog: ${esc_name})$/d" "$MASTER_FILE"
         # Убираем двойные пустые строки
         sed -i '/^$/N;/^\n$/d' "$MASTER_FILE"
-
-        echo -e "${GREEN}Удалено доменов: ${removed} из каталога '$name'${NC}"
     fi
+
+    echo -e "${GREEN}Удалено доменов: ${removed} из каталога '$name'${NC}"
 
     # Удаляем из state
     local state_tmp
@@ -447,6 +477,8 @@ catalog_remove() {
 }
 
 # Обновляет конкретный каталог или все установленные.
+# Сначала загружает и проверяет новый список, и только затем атомарно обновляет
+# domains.txt и catalog.json. При сбое старая категория сохраняется, возвращается 1.
 catalog_update_installed() {
     local name="${1:-}"
 
@@ -473,21 +505,160 @@ catalog_update_installed() {
         [ -z "$cat_name" ] && continue
         echo -e "\n${CYAN}Обновление '$cat_name'...${NC}"
 
-        # Удаляем старые домены
-        catalog_remove "$cat_name" >/dev/null 2>&1
+        # 1. Сначала скачиваем и валидируем новый список, не трогая текущее состояние
+        local resolved_tmp new_all_tmp
+        resolved_tmp=$(mktemp)
+        new_all_tmp=$(mktemp)
 
-        # Добавляем заново
-        if catalog_add "$cat_name"; then
-            ((updated+=1))
-        else
-            echo -e "${RED}Ошибка обновления '$cat_name'${NC}"
+        if ! catalog_resolve_domains "$cat_name" > "$resolved_tmp" 2>/dev/null; then
+            echo -e "${RED}Ошибка загрузки '$cat_name' — прежний список сохранён${NC}" >&2
+            rm -f "$resolved_tmp" "$new_all_tmp"
             ((failed+=1))
+            continue
         fi
+
+        catalog_optimize_domains < "$resolved_tmp" | LC_ALL=C sort -u > "$new_all_tmp"
+        rm -f "$resolved_tmp"
+
+        local new_total
+        new_total=$(wc -l < "$new_all_tmp" | tr -d ' ')
+        if [ "$new_total" -eq 0 ]; then
+            echo -e "${RED}Новый список '$cat_name' пуст — прежний список сохранён${NC}" >&2
+            rm -f "$new_all_tmp"
+            ((failed+=1))
+            continue
+        fi
+
+        # 2. Вычисляем домены, добавленные ранее этим каталогом (ручные не трогаем)
+        local old_added_tmp old_added_at
+        old_added_tmp=$(mktemp)
+        jq -r --arg n "$cat_name" '
+            .installed[$n] | if has("added_domains") then (.added_domains // []) else (.domains // []) end | .[]
+        ' "$CATALOG_STATE_FILE" 2>/dev/null | LC_ALL=C sort -u > "$old_added_tmp"
+        old_added_at=$(jq -r --arg n "$cat_name" '.installed[$n].added_at // empty' "$CATALOG_STATE_FILE" 2>/dev/null || true)
+
+        # 3. Удаляем только те ранее добавленные домены, которых нет в новом списке
+        #    (и которые не принадлежат другим каталогам)
+        local stale_tmp other_tmp
+        stale_tmp=$(mktemp)
+        other_tmp=$(mktemp)
+        jq -r --arg n "$cat_name" '
+            [.installed | to_entries[] | select(.key != $n) | (.value.added_domains // .value.domains // [])[]] | unique | .[]
+        ' "$CATALOG_STATE_FILE" 2>/dev/null | LC_ALL=C sort -u > "$other_tmp"
+        LC_ALL=C comm -23 "$old_added_tmp" "$new_all_tmp" | LC_ALL=C comm -23 - "$other_tmp" > "$stale_tmp"
+        rm -f "$other_tmp"
+
+        if [ -s "$stale_tmp" ] && [ -f "$MASTER_FILE" ]; then
+            local out_tmp
+            out_tmp=$(mktemp)
+            awk '
+            NR==FNR { drop[tolower($0)] = 1; next }
+            /^# --- [A-Z0-9_]+ ---$/ { in_block = 1; print; next }
+            /^# --- END [A-Z0-9_]+ ---$/ { in_block = 0; print; next }
+            {
+                if (!in_block) {
+                    s = $0
+                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+                    if (tolower(s) in drop) next
+                }
+                print
+            }
+            ' "$stale_tmp" "$MASTER_FILE" > "$out_tmp"
+            mv "$out_tmp" "$MASTER_FILE"
+        fi
+
+        # 4. Добавляем действительно новые домены, которых ещё нет в domains.txt
+        local existing_tmp to_add_tmp new_added_tmp
+        existing_tmp=$(mktemp)
+        to_add_tmp=$(mktemp)
+        new_added_tmp=$(mktemp)
+        if [ -f "$MASTER_FILE" ]; then
+            grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$MASTER_FILE" | \
+                sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | \
+                tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u > "$existing_tmp"
+        else
+            : > "$existing_tmp"
+        fi
+        LC_ALL=C comm -23 "$new_all_tmp" "$existing_tmp" > "$to_add_tmp"
+        rm -f "$existing_tmp"
+
+        if [ -s "$to_add_tmp" ]; then
+            local esc_name
+            esc_name=$(printf '%s' "$cat_name" | sed 's/[.[\*^$()+?{|\\\/]/\\&/g')
+            if grep -qE "^# .*\(catalog: ${esc_name}\)$" "$MASTER_FILE" 2>/dev/null; then
+                local ins_tmp
+                ins_tmp=$(mktemp)
+                awk -v pat="(catalog: ${cat_name})" -v addf="$to_add_tmp" '
+                { print }
+                !done && index($0, pat) > 0 && /^# / {
+                    while ((getline line < addf) > 0) print line
+                    close(addf)
+                    done = 1
+                }
+                ' "$MASTER_FILE" > "$ins_tmp"
+                mv "$ins_tmp" "$MASTER_FILE"
+            else
+                local display_name
+                display_name=$(echo "$cat_name" | sed 's/\b\(.\)/\u\1/g' 2>/dev/null || echo "$cat_name")
+                {
+                    echo ""
+                    echo "# ${display_name} (catalog: ${cat_name})"
+                    cat "$to_add_tmp"
+                } >> "$MASTER_FILE"
+            fi
+        fi
+
+        # 5. Итоговый added_domains = (старые added_domains ∩ новый список) ∪ вновь добавленные
+        {
+            LC_ALL=C comm -12 "$old_added_tmp" "$new_all_tmp"
+            cat "$to_add_tmp"
+        } | LC_ALL=C sort -u > "$new_added_tmp"
+
+        local now_iso domains_json added_json state_tmp
+        now_iso=$(date -u +"%Y-%m-%dT%H:%M:%S")
+        [ -z "$old_added_at" ] && old_added_at="$now_iso"
+        domains_json=$(jq -R . < "$new_all_tmp" | jq -s .)
+        if [ -s "$new_added_tmp" ]; then
+            added_json=$(jq -R . < "$new_added_tmp" | jq -s .)
+        else
+            added_json='[]'
+        fi
+
+        state_tmp=$(mktemp)
+        jq --arg n "$cat_name" \
+           --arg added_at "$old_added_at" \
+           --arg ts "$now_iso" \
+           --argjson count "$new_total" \
+           --argjson domains "$domains_json" \
+           --argjson added "$added_json" \
+           '.installed[$n] = {
+               added_at: $added_at,
+               updated_at: $ts,
+               domains_count: $count,
+               domains: $domains,
+               added_domains: $added
+           }' "$CATALOG_STATE_FILE" > "$state_tmp"
+
+        if [ -s "$state_tmp" ]; then
+            mv "$state_tmp" "$CATALOG_STATE_FILE"
+            chmod 600 "$CATALOG_STATE_FILE"
+        else
+            rm -f "$state_tmp"
+        fi
+
+        local add_cnt stale_cnt
+        add_cnt=$(wc -l < "$to_add_tmp" | tr -d ' ')
+        stale_cnt=$(wc -l < "$stale_tmp" | tr -d ' ')
+        rm -f "$new_all_tmp" "$old_added_tmp" "$stale_tmp" "$to_add_tmp" "$new_added_tmp"
+
+        echo -e "${GREEN}Обновлён '$cat_name': всего ${new_total} (+${add_cnt} -${stale_cnt})${NC}"
+        ((updated+=1))
     done <<< "$catalogs_to_update"
 
     echo -e "\n${GREEN}Обновлено: ${updated}${NC}"
     if [ "$failed" -gt 0 ]; then
-        echo -e "${RED}Ошибок: ${failed}${NC}"
+        echo -e "${RED}Ошибок: ${failed}${NC}" >&2
+        return 1
     fi
 
     return 0
@@ -604,7 +775,7 @@ cli_catalog() {
                 echo "Использование: warper catalog add NAME" >&2
                 return 1
             fi
-            catalog_add "$name"
+            catalog_add "$name" || return $?
             if is_warper_active; then
                 patch_kresd >/dev/null 2>&1 || true
                 if declare -F exits_sync_runtime >/dev/null 2>&1; then
@@ -620,7 +791,7 @@ cli_catalog() {
                 echo "Использование: warper catalog remove NAME" >&2
                 return 1
             fi
-            catalog_remove "$name"
+            catalog_remove "$name" || return $?
             if is_warper_active; then
                 patch_kresd >/dev/null 2>&1 || true
                 if declare -F exits_sync_runtime >/dev/null 2>&1; then
@@ -631,7 +802,7 @@ cli_catalog() {
             fi
             ;;
         update)
-            catalog_update_installed "${1:-}"
+            catalog_update_installed "${1:-}" || return $?
             if is_warper_active; then
                 patch_kresd >/dev/null 2>&1 || true
                 if declare -F exits_sync_runtime >/dev/null 2>&1; then

@@ -70,7 +70,7 @@ EXITS_DIR="$WARPER_DIR/exits"
 RULES_DIR="{rules_dir}"
 OUTBOUND_PARSER="{REPO_ROOT}/lib/outbound-parse.py"
 CONFIG_BUILDER="{REPO_ROOT}/lib/config-build.py"
-LOCAL_VER="1.6.1"
+LOCAL_VER="1.6.2"
 SUBNET="10.224.0.0/16"
 TUN_IP="10.224.0.1/16"
 DNS_TRANSPORT="tcp"
@@ -455,6 +455,10 @@ class Stage3PythonApiAndWebTests(unittest.TestCase):
         auth.BLOCKS_FILE = webdata / "blocks.json"
         auth.AUTH_LOG = webdata / "auth.log"
         auth.SECURITY_FILE = webdata / "security.json"
+        auth.USERS_FILE.write_text(
+            json.dumps({"admin": {"password_hash": auth._FAKE_BCRYPT_HASH}}),
+            encoding="utf-8",
+        )
 
         import web_api  # type: ignore[import-not-found]
         importlib.reload(web_api)
@@ -465,8 +469,8 @@ class Stage3PythonApiAndWebTests(unittest.TestCase):
 
         # Stub read-only host queries that need live systemd/kresd
         dummy_status = {
-            "version": "1.6.1",
-            "remote_version": "1.6.1",
+            "version": "1.6.2",
+            "remote_version": "1.6.2",
             "update_available": False,
             "outbound_mode": "vless",
             "outbound_label": "VLESS+Reality (DefaultVLESS, 203.0.113.10:443)",

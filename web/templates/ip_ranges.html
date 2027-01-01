@@ -5,10 +5,7 @@
 
 {% block content %}
 {% if status.error %}
-    <div class="bg-red-900/40 border border-red-700/50 rounded-xl p-6 text-red-200">
-        <div class="font-semibold mb-2">⚠ Не удалось получить статус</div>
-        <div class="text-sm">{{ status.error }}</div>
-    </div>
+    {% include 'partials/status_error.html' %}
 {% else %}
 
 <!-- ===== Управление: режим + экспорт + sync ===== -->
@@ -77,16 +74,16 @@
 <!-- ===== Редактор ip-ranges.txt ===== -->
 <div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl overflow-hidden">
 
-    <div class="px-5 py-3 border-b border-emerald-900/40 flex items-center justify-between">
-        <div>
-            <h3 class="text-sm font-semibold text-emerald-200">Подсети (CIDR)</h3>
+    <div class="px-5 py-3 border-b border-emerald-900/40 flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+            <label for="ip-ranges-textarea" class="block text-sm font-semibold text-emerald-200">Подсети (CIDR)</label>
             <p class="text-xs text-emerald-500/60 mt-0.5">
                 Один CIDR на строку. Без маски — будет /32. Сохранение запускает sync.
             </p>
         </div>
         <button type="button"
                 onclick="reloadTextarea('ip-ranges-textarea', '{{ url_for('htmx_ip_ranges_file_content') }}')"
-                class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded transition flex items-center gap-1.5">
+                class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded transition flex items-center gap-1.5 flex-shrink-0">
             <span class="reload-spinner hidden inline-block w-3 h-3 border-2 border-emerald-300 border-t-transparent rounded-full animate-spin"></span>
             <span>↻ Перечитать</span>
         </button>
@@ -99,19 +96,20 @@
                   name="content"
                   rows="20"
                   spellcheck="false"
+                  data-guard-empty="1"
                   data-load-from="{{ url_for('htmx_ip_ranges_file_content') }}"
                   class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                          text-emerald-100 placeholder-emerald-700 text-sm font-mono
                          focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none resize-y"
                   placeholder="# Telegram&#10;91.108.4.0/22&#10;91.108.8.0/22&#10;&#10;# DNS&#10;1.1.1.1"></textarea>
 
-    <div class="flex justify-between items-center mt-3">
+    <div class="flex flex-wrap justify-between items-center gap-3 mt-3">
         <p class="text-xs text-emerald-500/60">
             Комментарии (<code class="text-emerald-400">#&nbsp;...</code>) и пустые строки сохраняются.
             Без маски будет /32.
         </p>
         <button type="submit"
-                class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
+                class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:opacity-50">
             <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
             💾 Сохранить и применить
         </button>

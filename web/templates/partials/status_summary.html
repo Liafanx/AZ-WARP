@@ -1,10 +1,7 @@
 {# Фрагмент со всем дашбордом, обновляется каждые 60 сек или по событию refreshAll #}
 
 {% if status.error %}
-    <div class="bg-red-900/40 border border-red-700/50 rounded-xl p-6 text-red-200">
-        <div class="font-semibold mb-2">⚠ Не удалось получить статус</div>
-        <div class="text-sm">{{ status.error }}</div>
-    </div>
+    {% include 'partials/status_error.html' %}
 {% else %}
 
 {% set sb = status.singbox %}
@@ -12,23 +9,24 @@
 {% set sub = status.subnet %}
 {% set ip = status.ip_ranges %}
 {% set warper_active = sb.running and kr.patched %}
+{% set partial = sb.running != kr.patched %}
 
 <!-- ===== Топ: статус WARPER + быстрые действия ===== -->
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
 
     <!-- Статус WARPER -->
     <div class="lg:col-span-2 bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
-        <div class="flex items-start justify-between gap-4 mb-4">
+        <div class="status-top flex flex-wrap items-start justify-between gap-4">
             <div>
                 <div class="flex items-center gap-3 mb-1">
                     <div class="relative">
-                        <div class="w-3 h-3 rounded-full {% if warper_active %}bg-brand-400{% else %}bg-red-500{% endif %}"></div>
+                        <div class="w-3 h-3 rounded-full {% if warper_active %}bg-brand-400{% elif partial %}bg-amber-400{% else %}bg-red-500{% endif %}"></div>
                         {% if warper_active %}
                             <div class="absolute inset-0 w-3 h-3 rounded-full bg-brand-400 animate-ping opacity-75"></div>
                         {% endif %}
                     </div>
                     <h2 class="text-xl font-bold text-emerald-100">
-                        WARPER {% if warper_active %}активен{% else %}остановлен{% endif %}
+                        WARPER {% if warper_active %}активен{% elif partial %}работает частично{% else %}остановлен{% endif %}
                     </h2>
                 </div>
                 <div class="text-sm text-emerald-400/70">
@@ -41,17 +39,39 @@
                 </div>
             </div>
 
-            <button hx-post="{{ url_for('htmx_toggle_warper') }}"
-                    hx-swap="none"
-                    data-confirm="{% if warper_active %}Выключить WARPER?{% else %}Включить WARPER?{% endif %}"
-                    class="px-4 py-2 rounded-lg font-medium text-sm flex-shrink-0 transition
-                    {% if warper_active %}
-                        bg-red-700/30 hover:bg-red-700/50 text-red-200 border border-red-700/40
-                    {% else %}
-                        bg-brand-700 hover:bg-brand-600 text-white shadow-lg shadow-brand-900/50
-                    {% endif %}">
-                {% if warper_active %}■ Выключить{% else %}▶ Включить{% endif %}
-            </button>
+            <div class="flex flex-wrap gap-2">
+                {% if not warper_active %}
+                <button type="button"
+                        hx-post="{{ url_for('htmx_toggle_warper') }}" hx-swap="none"
+                        hx-vals='{"action":"enable"}'
+                        hx-disabled-elt="this"
+                        data-confirm="Включить WARPER?"
+                        class="px-4 py-2 rounded-lg text-sm font-medium bg-brand-700 hover:bg-brand-600 text-white disabled:opacity-50">
+                    ▶ Включить
+                </button>
+                {% endif %}
+                {% if warper_active or partial %}
+                <button type="button"
+                        hx-post="{{ url_for('htmx_toggle_warper') }}" hx-swap="none"
+                        hx-vals='{"action":"disable"}'
+                        hx-disabled-elt="this"
+                        data-confirm="Выключить WARPER?"
+                        class="px-4 py-2 rounded-lg text-sm font-medium bg-red-700/30 hover:bg-red-700/50 text-red-200 border border-red-700/40 disabled:opacity-50">
+                    ■ Выключить
+                </button>
+                {% endif %}
+            </div>
+        </div>
+        {% if partial %}
+        <p class="mt-4 text-amber-200 text-sm" role="status">
+            {% if sb.running %}sing-box запущен, но DNS не настроен.{% else %}DNS настроен, но sing-box остановлен.{% endif %}
+            Нажмите «Включить», чтобы восстановить работу, или «Выключить», чтобы полностью остановить WARPER.
+        </p>
+        {% endif %}
+        <div class="flex flex-wrap mt-5 gap-x-6 gap-y-2 border-t border-emerald-900/40 pt-4 text-sm">
+            <a class="text-emerald-200 hover:underline" href="{{ url_for('settings_page') }}">Основной выход · <strong>{{ status.outbound_mode|upper }}</strong> →</a>
+            <a class="text-emerald-200 hover:underline" href="{{ url_for('exits_page') }}">Доп. выходы · {{ (status.exits or [])|selectattr('enabled')|list|length }} из {{ (status.exits or [])|length }} →</a>
+            <a class="text-emerald-200 hover:underline" href="{{ url_for('diagnostics_page') }}">Диагностика →</a>
         </div>
 
         <!-- Предупреждения -->
@@ -76,7 +96,7 @@
             <button hx-post="{{ url_for('htmx_patch_kresd') }}"
                     hx-swap="none"
                     class="w-full text-left px-3 py-2 bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 rounded-lg text-sm text-emerald-200 transition">
-                ⚡ Патч DNS (kresd)
+                ⚡ Настроить DNS (kresd)
             </button>
             <button hx-post="{{ url_for('htmx_singbox_action', action='restart') }}"
                     hx-swap="none"
@@ -106,7 +126,7 @@
                 <span class="text-emerald-200">{% if sb.enabled %}включена{% else %}выключена{% endif %}</span>
             </div>
             <div class="flex justify-between">
-                <span class="text-emerald-400/70">Log level</span>
+                <span class="text-emerald-400/70">Уровень логов</span>
                 <span class="text-emerald-200 font-mono">{{ sb.log_level }}</span>
             </div>
             <div class="flex justify-between">
@@ -192,7 +212,7 @@
             <div class="w-2 h-2 rounded-full {% if kr.patched %}bg-brand-400{% else %}bg-red-500{% endif %}"></div>
         </div>
         <div class="text-lg font-bold text-emerald-100 mb-3">
-            {% if kr.patched %}пропатчен{% else %}не пропатчен{% endif %}
+            {% if kr.patched %}настроен{% else %}не настроен{% endif %}
         </div>
         <div class="space-y-1.5 text-sm">
             <div class="flex justify-between">
@@ -230,7 +250,7 @@
     <div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
         <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-3">Домены</div>
         <div class="text-lg font-bold text-emerald-100 mb-3">
-            {% if status.domains.synced %}<span class="text-brand-400">✓ синхронизированы</span>{% else %}<span class="text-amber-400">⚠ требуется sync</span>{% endif %}
+            {% if status.domains.synced %}<span class="text-brand-400">✓ синхронизированы</span>{% else %}<span class="text-amber-400">⚠ нужна синхронизация</span>{% endif %}
         </div>
         <a href="{{ url_for('domains_page') }}"
            class="text-sm text-brand-400 hover:text-brand-300">Управление доменами →</a>
@@ -241,9 +261,9 @@
         <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-3">IP-подсети</div>
         <div class="text-lg font-bold text-emerald-100 mb-3">
             <span class="font-mono">{{ ip.count }}</span>
-            <span class="text-sm font-normal text-emerald-400/70">в файле,</span>
+            <span class="text-sm font-normal text-emerald-400/70">в файле ·</span>
             <span class="font-mono">{{ ip.routes_count }}</span>
-            <span class="text-sm font-normal text-emerald-400/70">маршрутов</span>
+            <span class="text-sm font-normal text-emerald-400/70">в маршрутах</span>
         </div>
         <div class="space-y-1.5 text-sm">
             <div class="flex justify-between">
@@ -271,7 +291,7 @@
         <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-3">Дополнительно</div>
         <div class="space-y-2 text-sm">
             <div class="flex justify-between">
-                <span class="text-emerald-400/70">FullVPN WARP-резолвинг</span>
+                <span class="text-emerald-400/70">Домены WARPER в FullVPN</span>
                 <span class="text-emerald-200">
                     {% if status.fullvpn_warp_resolve == 'y' %}
                         <span class="text-brand-400">включён</span>

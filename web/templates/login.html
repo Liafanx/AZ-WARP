@@ -3,11 +3,11 @@
 {% block title %}Вход{% endblock %}
 
 {% block guest_content %}
-<div class="min-h-screen flex items-center justify-center px-4 py-12 bg-gradient-to-br from-surface-950 via-surface-900 to-emerald-950">
+<div class="min-h-screen flex items-center justify-center px-4 py-6 sm:py-12 bg-gradient-to-br from-surface-950 via-surface-900 to-emerald-950">
     <div class="w-full max-w-md">
 
         <!-- Логотип -->
-        <div class="text-center mb-8">
+        <div class="text-center mb-5">
             <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white font-bold text-2xl shadow-2xl shadow-brand-900/50 mb-4">
                 AZ
             </div>
@@ -16,13 +16,13 @@
         </div>
 
         <!-- Форма -->
-        <div class="bg-surface-900/80 backdrop-blur border border-emerald-900/40 rounded-2xl p-8 shadow-2xl">
+        <div class="bg-surface-900/80 backdrop-blur border border-emerald-900/40 rounded-2xl p-5 sm:p-8 shadow-2xl">
 
             {% with messages = get_flashed_messages(with_categories=true) %}
                 {% if messages %}
                     {% for category, message in messages %}
                         {% set color = 'red' if category == 'error' else ('amber' if category == 'warning' else 'sky') %}
-                        <div class="mb-4 px-4 py-3 rounded-lg bg-{{ color }}-900/40 border border-{{ color }}-700/50 text-{{ color }}-200 text-sm">
+                        <div role="alert" class="mb-4 px-4 py-3 rounded-lg bg-{{ color }}-900/40 border border-{{ color }}-700/50 text-{{ color }}-200 text-sm">
                             {{ message }}
                         </div>
                     {% endfor %}
@@ -58,8 +58,8 @@
 
             <div class="mt-6 pt-6 border-t border-emerald-900/40 text-center">
                 <p class="text-xs text-emerald-500/50">
-                    Забыли пароль?:<br>
-                    <code class="text-emerald-400/80 mt-1 inline-block">Обратитесь к readme</code>
+                    Забыли пароль? Выполните на сервере по SSH команду <code class="text-emerald-100">warper webpass</code>.<br>
+                    <a class="underline inline-block py-2" href="https://github.com/Liafanx/AZ-WARP/blob/main/docs/web-panel.md" target="_blank" rel="noopener noreferrer">Инструкция по восстановлению доступа ↗</a>
                 </p>
             </div>
         </div>

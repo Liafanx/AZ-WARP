@@ -6,18 +6,35 @@
 
 # ===== TOGGLE =====
 
-# Включает или выключает WARPER (без интерактивности).
-# Аналог пункта 8 в главном меню, но без вопросов.
+# Включает, выключает или переключает WARPER (без интерактивности).
+# Аргумент: enable | disable | (пусто — переключить по текущему состоянию).
 cli_toggle_warper() {
+    local desired="${1:-}"
+    case "$desired" in
+        ""|enable|disable) ;;
+        *)
+            echo "Usage: warper toggle [enable|disable]" >&2
+            return 1
+            ;;
+    esac
+
     if needs_down_sh; then
         echo "ERROR: WARP rules from up.sh are active. Run /root/antizapret/down.sh && /root/antizapret/up.sh" >&2
         return 1
     fi
 
-    if systemctl is-active --quiet sing-box || \
-       kresd_patched; then
+    local target="$desired"
+    if [ -z "$target" ]; then
+        if systemctl is-active --quiet sing-box || kresd_patched; then
+            target="disable"
+        else
+            target="enable"
+        fi
+    fi
+
+    if [ "$target" = "disable" ]; then
         # Выключаем
-        traffic_finalize_session 2>/dev/null || true        
+        traffic_finalize_session 2>/dev/null || true
         systemctl stop sing-box
         systemctl disable sing-box 2>/dev/null
         systemctl disable warper-autopatch 2>/dev/null
@@ -39,14 +56,16 @@ cli_toggle_warper() {
         echo "WARPER disabled"
         return 0
     else
-        # Включаем
+        # Включаем (и восстанавливаем при частичном запуске)
         check_and_sync_warp_keys || return 1
         if ! validate_singbox_config; then
             echo "ERROR: invalid sing-box config" >&2
             return 1
         fi
         systemctl enable sing-box 2>/dev/null
-        systemctl start sing-box
+        if ! systemctl is-active --quiet sing-box; then
+            systemctl start sing-box
+        fi
         if ! ensure_singbox_running; then
             echo "ERROR: sing-box failed to start" >&2
             return 1
@@ -347,14 +366,33 @@ cli_subnet() {
         return 0
     fi
 
+    local snap
+    snap=$(mktemp -d /tmp/warper-subnet.XXXXXX) || return 1
+    [ -f "$SINGBOX_CONF" ] && cp -a "$SINGBOX_CONF" "$snap/config.json"
+    [ -d "${RULES_DIR:-}" ] && cp -a "$RULES_DIR" "$snap/rules"
+    [ -f "$CONF_FILE" ] && cp -a "$CONF_FILE" "$snap/warper.conf"
+    [ -f "$AZ_INC" ] && cp -a "$AZ_INC" "$snap/include-ips.txt"
+
+    _cli_subnet_rollback() {
+        SUBNET="$old_subnet"
+        TUN_IP="$old_tun"
+        [ -f "$snap/config.json" ] && { cp -a "$snap/config.json" "$SINGBOX_CONF"; chmod 600 "$SINGBOX_CONF"; }
+        if [ -d "$snap/rules" ]; then
+            rm -rf "$RULES_DIR"
+            cp -a "$snap/rules" "$RULES_DIR"
+        fi
+        [ -f "$snap/warper.conf" ] && { cp -a "$snap/warper.conf" "$CONF_FILE"; chmod 600 "$CONF_FILE"; }
+        [ -f "$snap/include-ips.txt" ] && cp -a "$snap/include-ips.txt" "$AZ_INC"
+        rm -rf "$snap"
+    }
+
     SUBNET="$new_subnet"
     TUN_IP="$new_tun"
 
     # Пересобираем конфиг
-    if [ -f "$SINGBOX_TEMPLATE" ] && [ -s "$SINGBOX_TEMPLATE" ]; then
-        if ! rebuild_config "$SINGBOX_TEMPLATE" >/dev/null 2>&1; then
-            SUBNET="$old_subnet"
-            TUN_IP="$old_tun"
+    if [ -f "${CONFIG_BUILDER:-}" ] || { [ -n "${SINGBOX_TEMPLATE:-}" ] && [ -f "$SINGBOX_TEMPLATE" ] && [ -s "$SINGBOX_TEMPLATE" ]; }; then
+        if ! rebuild_config "${SINGBOX_TEMPLATE:-}" >/dev/null 2>&1; then
+            _cli_subnet_rollback
             echo "ERROR: failed to rebuild config, rolled back" >&2
             return 1
         fi
@@ -362,34 +400,48 @@ cli_subnet() {
         sed -i "s|\"$old_subnet\"|\"$new_subnet\"|g" "$SINGBOX_CONF"
         sed -i "s|\"$old_tun\"|\"$new_tun\"|g" "$SINGBOX_CONF"
         if ! validate_singbox_config; then
-            sed -i "s|\"$new_subnet\"|\"$old_subnet\"|g" "$SINGBOX_CONF"
-            sed -i "s|\"$new_tun\"|\"$old_tun\"|g" "$SINGBOX_CONF"
-            SUBNET="$old_subnet"
-            TUN_IP="$old_tun"
+            _cli_subnet_rollback
             echo "ERROR: invalid config after subnet change, rolled back" >&2
             return 1
         fi
     fi
 
-    # Обновляем include-ips
-    sed -i "\|$old_subnet|d" "$AZ_INC" 2>/dev/null
-    grep -qxF "$new_subnet" "$AZ_INC" 2>/dev/null || echo "$new_subnet" >> "$AZ_INC"
-    normalize_include_ips "$AZ_INC"
+    # Проверяем, что новая подсеть действительно попала в config.json
+    if [ -f "$SINGBOX_CONF" ] && command -v jq >/dev/null 2>&1; then
+        if ! jq -e --arg s "$new_subnet" --arg t "$new_tun" \
+            '(.dns.servers[]? | select(.type=="fakeip") | .inet4_range == $s) and (.inbounds[]? | select(.type=="tun") | (.address | index($t) != null))' \
+            "$SINGBOX_CONF" >/dev/null 2>&1; then
+            _cli_subnet_rollback
+            echo "ERROR: config.json did not receive new subnet $new_subnet, rolled back" >&2
+            return 1
+        fi
+    fi
 
+    # Обновляем include-ips и warper.conf
+    if [ -f "$AZ_INC" ]; then
+        sed -i "\|$old_subnet|d" "$AZ_INC" 2>/dev/null || true
+        grep -qxF "$new_subnet" "$AZ_INC" 2>/dev/null || echo "$new_subnet" >> "$AZ_INC"
+        normalize_include_ips "$AZ_INC"
+    fi
     save_main_config
 
     # Обновляем маршруты AntiZapret. Запускаем "doall.sh ip" (только маршруты)
     # вместо полного "doall.sh", который намного дольше и может зависнуть
-    export DEBIAN_FRONTEND=noninteractive
-    export SYSTEMD_PAGER=""
-    timeout 180 bash /root/antizapret/doall.sh ip </dev/null >/dev/null 2>&1 || {
-        echo "WARNING: doall.sh ip exited non-zero or timed out" >&2
-    }
+    if [ -x /root/antizapret/doall.sh ]; then
+        export DEBIAN_FRONTEND=noninteractive
+        export SYSTEMD_PAGER=""
+        timeout 180 bash /root/antizapret/doall.sh ip </dev/null >/dev/null 2>&1 || {
+            echo "WARNING: doall.sh ip exited non-zero or timed out" >&2
+        }
+    fi
 
     if systemctl is-active --quiet sing-box; then
         reset_fakeip_cache
         if ! ensure_singbox_running; then
-            echo "ERROR: sing-box failed to restart" >&2
+            _cli_subnet_rollback
+            reset_fakeip_cache >/dev/null 2>&1 || true
+            systemctl restart sing-box >/dev/null 2>&1 || true
+            echo "ERROR: sing-box failed to restart, rolled back" >&2
             return 1
         fi
         ensure_iptables_rule FORWARD -o singbox-tun
@@ -399,6 +451,7 @@ cli_subnet() {
         reset_fakeip_cache
     fi
 
+    rm -rf "$snap"
     echo "Subnet changed: $old_subnet -> $new_subnet"
     return 0
 }
@@ -799,21 +852,29 @@ cli_domains_list() {
 
 # Возвращает содержимое ip-ranges.txt без стандартной шапки-инструкции.
 # Пользовательские комментарии и пустые строки сохраняются.
+# Распознаёт оба варианта шапки (полный с «Управление IP-подсетями» и краткий
+# с «После изменения файла выполните: warper ipsync»); если маркера шапки нет,
+# отдаёт файл целиком, чтобы пользователь никогда не получил пустой редактор.
 cli_ip_ranges_content() {
     if [ ! -f "$IP_RANGES_FILE" ]; then
         return 0
     fi
 
-    # Шапка имеет фиксированный маркер последней строки:
-    #   "# Или в меню: Управление IP-подсетями → Синхронизировать"
-    # Всё что после этой строки + одной пустой строки = пользовательский контент.
-    # Это позволяет сохранять пользовательские комментарии в начале списка.
+    local marker_re=""
+    if grep -q 'Управление IP-подсетями' "$IP_RANGES_FILE" 2>/dev/null; then
+        marker_re='Управление IP-подсетями'
+    elif grep -q 'После изменения файла выполните: warper ipsync' "$IP_RANGES_FILE" 2>/dev/null; then
+        marker_re='После изменения файла выполните: warper ipsync'
+    else
+        cat "$IP_RANGES_FILE"
+        return 0
+    fi
 
-    awk '
+    awk -v pat="$marker_re" '
     BEGIN { found_end = 0; skip_next_blank = 0 }
     {
         if (!found_end) {
-            if ($0 ~ /Управление IP-подсетями/) {
+            if ($0 ~ pat) {
                 found_end = 1
                 skip_next_blank = 1
             }
@@ -1804,6 +1865,11 @@ web_is_installed() {
     [ -f "$WEB_DIR/app.py" ]
 }
 
+# Запущена ли служба веб-панели.
+web_is_running() {
+    systemctl is-active --quiet "${WEB_SERVICE:-warper-web}" 2>/dev/null
+}
+
 # CLI: управление веб-панелью без интерактивного меню.
 cli_web() {
     local action="${1:-status}"
@@ -1946,12 +2012,27 @@ cli_domains_text() {
 }
 
 # Сохраняет пользовательский блок из stdin, сохраняя комментарии.
-# Встроенные списки (GEMINI/CHATGPT) не трогаются.
+# Валидирует все домены до замены файла; встроенные списки (GEMINI/CHATGPT) не трогаются.
 cli_domains_save() {
     local input_tmp rebuilt_tmp
     input_tmp=$(mktemp)
     rebuilt_tmp=$(mktemp)
     cat > "$input_tmp"
+
+    local lineno=0 raw_line stripped
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+        lineno=$((lineno + 1))
+        raw_line="${raw_line%$'\r'}"
+        stripped="${raw_line#"${raw_line%%[![:space:]]*}"}"
+        stripped="${stripped%"${stripped##*[![:space:]]}"}"
+        [ -z "$stripped" ] && continue
+        [[ "$stripped" == \#* ]] && continue
+        if ! validate_domain "$stripped" >/dev/null 2>&1; then
+            rm -f "$input_tmp" "$rebuilt_tmp"
+            echo "ERROR: invalid domain at line ${lineno}: ${stripped}" >&2
+            return 1
+        fi
+    done < "$input_tmp"
 
     {
         cat << 'EOF'
@@ -1982,7 +2063,7 @@ EOF
     else
         sync_domains
     fi
-    echo "Saved $(extract_user_domains "$MASTER_FILE" | grep -c '') domains"
+    echo "Saved $(extract_user_domains "$MASTER_FILE" | awk 'NF{c++} END{print c+0}') domains"
 }
 
 # ===== CLI: ПРОЧЕЕ =====

@@ -23,7 +23,7 @@
 
     <div class="divide-y divide-emerald-900/20 max-h-[500px] overflow-y-auto scroll-thin">
         {% for item in results %}
-        <div class="px-5 py-3 flex items-center justify-between hover:bg-emerald-900/10 group">
+        <div class="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-emerald-900/10 group">
 
             <div class="flex items-center gap-3 min-w-0">
                 {% if item.popular %}
@@ -33,8 +33,8 @@
                 {% endif %}
 
                 <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                        <span class="font-mono text-sm text-emerald-100">{{ item.name }}</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-mono text-sm text-emerald-100 break-all">{{ item.name }}</span>
                         {% if item.installed %}
                             <span class="text-xs px-1.5 py-0.5 bg-brand-900/50 text-brand-400
                                          rounded font-medium">установлен</span>
@@ -44,11 +44,11 @@
             </div>
 
             <div class="flex items-center gap-2 flex-shrink-0">
-                <!-- Предпросмотр -->
-                <button onclick="previewCatalog('{{ item.name }}')"
+                <!-- Предпросмотр (всегда видим на тач-экранах и при фокусе с клавиатуры) -->
+                <button type="button" onclick="previewCatalog('{{ item.name }}')"
                         class="px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30
-                               border border-emerald-900/40 text-emerald-400 rounded transition
-                               opacity-0 group-hover:opacity-100">
+                               border border-emerald-900/40 text-emerald-300 rounded transition
+                               opacity-100 sm:opacity-80 sm:group-hover:opacity-100 focus:opacity-100">
                     Просмотр
                 </button>
 

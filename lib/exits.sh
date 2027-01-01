@@ -228,9 +228,15 @@ build_singbox_config_unified() {
         return 1
     fi
 
-    load_config
-    load_slave_config
-    load_wg_config
+    # Не перезаписываем in-memory значения SUBNET/TUN_IP/DNS_TRANSPORT/режима,
+    # которые вызывающая команда (cli_subnet, set_dns_transport, apply_outbound_mode)
+    # только что подготовила до save_main_config / save_slave_config.
+    [ -z "${SUBNET:-}" ] && load_config
+    [ -z "${TUN_IP:-}" ] && TUN_IP=$(calculate_tun_ip "${SUBNET:-$DEFAULT_SUBNET}")
+    [ -z "${CURRENT_OUTBOUND_MODE:-}" ] && load_slave_config
+    if [ "$CURRENT_OUTBOUND_MODE" = "wg" ] && [ -z "${WG_PRIVATE_KEY:-}" ]; then
+        load_wg_config
+    fi
 
     local log_level default_mtu
     log_level=$(get_log_level)

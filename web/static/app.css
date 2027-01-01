@@ -1,0 +1,91 @@
+/* AZ-WARP Web Panel — accessibility, responsive modals, contrast & mobile polish */
+
+html,
+body {
+    overflow-x: clip;
+}
+
+/* HTMX indicators must not occupy layout width while idle (fixes 320px overflow) */
+.htmx-indicator {
+    display: none;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+    display: inline-flex;
+}
+
+/* Clear keyboard focus indicator */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #34d399;
+    outline-offset: 2px;
+}
+
+/* Accessible contrast for helper/secondary labels on dark emerald surfaces */
+.text-emerald-500\/50,
+.text-emerald-500\/60,
+.text-emerald-400\/60 {
+    color: rgba(167, 243, 208, 0.78) !important;
+}
+
+.text-emerald-500\/70,
+.text-emerald-400\/70 {
+    color: rgba(167, 243, 208, 0.86) !important;
+}
+
+.text-\[11px\] {
+    font-size: 0.75rem !important;
+    line-height: 1.15rem !important;
+}
+
+.placeholder-emerald-700::placeholder {
+    color: rgba(110, 231, 183, 0.56) !important;
+}
+
+/* Responsive, viewport-bounded modals with pinned header/footer and scrollable body */
+.modal-panel {
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.modal-header,
+.modal-footer {
+    flex-shrink: 0;
+}
+
+.modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+/* Comfortable touch/click area for icon buttons */
+.icon-btn {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Narrow-viewport safeguards (320px–375px) */
+#toast-container {
+    max-width: calc(100vw - 1.5rem);
+}
+
+.app-shell main {
+    min-width: 0;
+}
+
+@media (max-width: 375px) {
+    .modal-panel .px-6 {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+    .modal-panel .p-6 {
+        padding: 1rem;
+    }
+}
