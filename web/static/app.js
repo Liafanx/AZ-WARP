@@ -124,8 +124,14 @@ function _getFocusableElements(root) {
 function _setBackgroundInert(isInert) {
     const shell = document.querySelector('.app-shell');
     if (shell) {
-        shell.inert = !!isInert;
-        if (isInert) {
+        // Нельзя вешать inert на .app-shell, если внутри него осталась открытая модалка
+        const modalInsideShell = _openModalStack.some(function(mid) {
+            const el = document.getElementById(mid);
+            return el && shell.contains(el);
+        });
+        const applyInert = !!isInert && !modalInsideShell;
+        shell.inert = applyInert;
+        if (applyInert) {
             shell.setAttribute('aria-hidden', 'true');
         } else {
             shell.removeAttribute('aria-hidden');
@@ -151,12 +157,19 @@ function openModal(id) {
     const modal = document.getElementById(id);
     if (!modal) return;
 
+    // Переносим модалку в document.body, чтобы .app-shell.inert блокировал ТОЛЬКО фон, а не саму модалку
+    if (modal.parentElement !== document.body) {
+        document.body.appendChild(modal);
+    }
+
     const existingIdx = _openModalStack.indexOf(id);
     if (existingIdx === -1) {
         _modalTriggers[id] = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         _openModalStack.push(id);
     }
 
+    modal.inert = false;
+    modal.removeAttribute('aria-hidden');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.classList.remove('hidden');
