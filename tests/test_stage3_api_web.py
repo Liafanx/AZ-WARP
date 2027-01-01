@@ -70,7 +70,7 @@ EXITS_DIR="$WARPER_DIR/exits"
 RULES_DIR="{rules_dir}"
 OUTBOUND_PARSER="{REPO_ROOT}/lib/outbound-parse.py"
 CONFIG_BUILDER="{REPO_ROOT}/lib/config-build.py"
-LOCAL_VER="1.6.3"
+LOCAL_VER="1.6.4"
 SUBNET="10.224.0.0/16"
 TUN_IP="10.224.0.1/16"
 DNS_TRANSPORT="tcp"
@@ -469,8 +469,8 @@ class Stage3PythonApiAndWebTests(unittest.TestCase):
 
         # Stub read-only host queries that need live systemd/kresd
         dummy_status = {
-            "version": "1.6.3",
-            "remote_version": "1.6.3",
+            "version": "1.6.4",
+            "remote_version": "1.6.4",
             "update_available": False,
             "outbound_mode": "vless",
             "outbound_label": "VLESS+Reality (DefaultVLESS, 203.0.113.10:443)",

@@ -71,9 +71,10 @@ body {
     justify-content: center;
 }
 
-/* Narrow-viewport safeguards (320px–375px) */
+/* Narrow-viewport safeguards (320px–375px) & toast always above modals */
 #toast-container {
     max-width: calc(100vw - 1.5rem);
+    z-index: 100 !important;
 }
 
 .app-shell main {

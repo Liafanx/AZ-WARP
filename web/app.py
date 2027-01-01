@@ -1596,11 +1596,26 @@ def htmx_web_https_renew():
 
 # ===== Контекст =====
 
+def _read_asset_version() -> str:
+    for candidate in (Path("/root/warper/version"), Path(__file__).resolve().parent.parent / "version"):
+        try:
+            ver = candidate.read_text(encoding="utf-8").strip()
+            if ver:
+                return ver
+        except OSError:
+            continue
+    return "1.6.4"
+
+
+_ASSET_VERSION = _read_asset_version()
+
+
 @app.context_processor
 def inject_globals():
     return {
         "current_user": current_user,
         "site_name": "AZ-WARP",
+        "asset_version": _ASSET_VERSION,
     }
 
 

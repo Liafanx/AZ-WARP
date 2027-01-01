@@ -64,7 +64,7 @@ function showToast(message, category) {
     const toast = document.createElement('div');
     toast.setAttribute('role', category === 'error' ? 'alert' : 'status');
     toast.className = (colors[category] || colors.info) +
-        ' text-white px-4 py-3 rounded-lg shadow-2xl border-l-4 flex items-start gap-3 ' +
+        ' pointer-events-auto text-white px-4 py-3 rounded-lg shadow-2xl border-l-4 flex items-start gap-3 ' +
         'w-full sm:w-auto sm:min-w-[280px] max-w-md transform transition-all duration-300 translate-x-full opacity-0';
 
     const iconSpan = document.createElement('span');
@@ -157,8 +157,15 @@ function openModal(id) {
     const modal = document.getElementById(id);
     if (!modal) return;
 
-    // Переносим модалку в document.body, чтобы .app-shell.inert блокировал ТОЛЬКО фон, а не саму модалку
-    if (modal.parentElement !== document.body) {
+    // Переносим модалку в document.body перед #toast-container:
+    // 1) .app-shell.inert блокирует ТОЛЬКО фон, а не саму модалку;
+    // 2) тосты всегда рисуются поверх открытых модалок.
+    const toastContainer = document.getElementById('toast-container');
+    if (toastContainer && toastContainer.parentElement === document.body) {
+        if (modal.parentElement !== document.body || modal.nextElementSibling !== toastContainer) {
+            document.body.insertBefore(modal, toastContainer);
+        }
+    } else if (modal.parentElement !== document.body) {
         document.body.appendChild(modal);
     }
 
