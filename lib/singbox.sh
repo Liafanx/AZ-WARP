@@ -109,7 +109,7 @@ install_singbox_config() {
 # Собирает config.json под текущий режим.
 # Неизвестный режим — ошибка: раньше он молча получал WARP-конфиг.
 rebuild_config() {
-    local template="${1:-$SINGBOX_TEMPLATE}"
+    local template="${1:-${SINGBOX_TEMPLATE:-}}"
 
     load_slave_config
     load_wg_config
@@ -219,23 +219,61 @@ dns_transport_mismatch() {
 }
 
 # Применяет DNS_TRANSPORT к текущему config.json и перезапускает sing-box.
-# При ошибке возвращает прежний конфиг.
+# При ошибке возвращает прежний конфиг (включая rules/).
 _reapply_dns_transport() {
-    local tmp
+    local tmp snap=""
     [ -f "$SINGBOX_CONF" ] || return 0
-    if declare -F exits_has_enabled >/dev/null 2>&1 && exits_has_enabled &&        [ -f "${CONFIG_BUILDER:-}" ]; then
-        build_singbox_config_unified || return 1
+    snap=$(mktemp -d /tmp/warper-dns-tr.XXXXXX) || return 1
+    cp -a "$SINGBOX_CONF" "$snap/config.json"
+    [ -d "${RULES_DIR:-}" ] && cp -a "$RULES_DIR" "$snap/rules"
+
+    if declare -F exits_has_enabled >/dev/null 2>&1 && exits_has_enabled && \
+       [ -f "${CONFIG_BUILDER:-}" ]; then
+        if ! build_singbox_config_unified; then
+            rm -rf "$snap"
+            return 1
+        fi
     else
         tmp=$(mktemp)
         cp -a "$SINGBOX_CONF" "$tmp"
-        install_singbox_config "$tmp" || return 1
+        if ! install_singbox_config "$tmp"; then
+            rm -rf "$snap"
+            return 1
+        fi
     fi
-    systemctl is-active --quiet sing-box || return 0
-    if ! restart_singbox_full >/dev/null 2>&1; then
-        cp -a "${SINGBOX_CONF}.bak" "$SINGBOX_CONF"
-        restart_singbox_full >/dev/null 2>&1 || true
+
+    # Проверяем, что запрошенный транспорт действительно записался в real-dns (если он есть)
+    local actual_tr
+    actual_tr=$(get_dns_transport)
+    if [ -n "$actual_tr" ] && [ "$actual_tr" != "${DNS_TRANSPORT:-tcp}" ]; then
+        cp -a "$snap/config.json" "$SINGBOX_CONF"
+        chmod 600 "$SINGBOX_CONF"
+        if [ -d "$snap/rules" ]; then
+            rm -rf "$RULES_DIR"
+            cp -a "$snap/rules" "$RULES_DIR"
+        fi
+        rm -rf "$snap"
+        echo -e "${RED}Не удалось применить транспорт DNS ${DNS_TRANSPORT^^} (в конфиге осталось ${actual_tr^^}).${NC}" >&2
         return 1
     fi
+
+    if ! systemctl is-active --quiet sing-box; then
+        rm -rf "$snap"
+        return 0
+    fi
+    if ! restart_singbox_full >/dev/null 2>&1; then
+        cp -a "$snap/config.json" "$SINGBOX_CONF"
+        chmod 600 "$SINGBOX_CONF"
+        if [ -d "$snap/rules" ]; then
+            rm -rf "$RULES_DIR"
+            cp -a "$snap/rules" "$RULES_DIR"
+        fi
+        restart_singbox_full >/dev/null 2>&1 || true
+        rm -rf "$snap"
+        return 1
+    fi
+    rm -rf "$snap"
+    return 0
 }
 
 # Меняет транспорт DNS через туннель: tcp | udp.

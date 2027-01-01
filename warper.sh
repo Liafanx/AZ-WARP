@@ -298,6 +298,8 @@ cat << 'IPEOF' > "$IP_RANGES_FILE"
 #
 # Строки начинающиеся с # - комментарии, не обрабатываются.
 # После изменения файла выполните: warper ipsync
+# Или в меню: Управление IP-подсетями → Синхронизировать
+
 IPEOF
 fi
 
@@ -436,7 +438,7 @@ case "${1:-}" in
         ;;
 
     # ===== Команды для веб-панели =====
-    toggle)   cli_toggle_warper; exit $? ;;
+    toggle)   cli_toggle_warper "${2:-}"; exit $? ;;
     mode)
         case "${2:-}" in
             warp)  cli_mode_warp "${3:-}"; exit $? ;;

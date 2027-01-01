@@ -128,108 +128,151 @@ prompt_apply() {
 
 # Запрашивает подтверждение опасного действия (y/N)
 prompt_confirm() {
-    read -r -e -p "Вы уверены? [y/N] (по умолчанию N): " conf_choice
-    if [[ "$conf_choice" == "y" || "$conf_choice" == "Y" ]]; then return 0
-    else return 1; fi
+    if declare -F _tui_answer >/dev/null 2>&1; then
+        _tui_answer "Вы уверены? [y/N] (по умолчанию N):" n
+        return $?
+    fi
+    local conf_choice
+    while true; do
+        read -r -e -p "Вы уверены? [y/N] (по умолчанию N): " conf_choice || return 1
+        conf_choice="${conf_choice:-n}"
+        case "${conf_choice,,}" in
+            да|д|yes|y) return 0 ;;
+            нет|н|no|n) return 1 ;;
+            *) echo -e "${YELLOW}Введите да или нет (y/n).${NC}" ;;
+        esac
+    done
 }
 
 # ===== Включение / выключение WARPER =====
 
 # Переключает WARPER: включить или выключить.
-# При включении: запускает sing-box, патчит kresd, синхронизирует IP-маршруты.
-# При выключении: останавливает sing-box, удаляет патч, удаляет IP-маршруты.
+# При частичной работе (активен только sing-box или только патч DNS) явно
+# предлагает выбор: восстановить полностью или отключить.
 toggle_warper() {
-
     if needs_down_sh; then
         show_down_sh_warning
         read -r -p "Нажмите Enter для продолжения..."
         return
     fi
 
-    check_and_sync_warp_keys || return
+    local sb=0 dns=0 target=""
+    systemctl is-active --quiet sing-box && sb=1
+    kresd_patched && dns=1
 
-    local action="ВКЛЮЧИТЬ"
-    if systemctl is-active --quiet sing-box || \
-       kresd_patched; then
-        action="ВЫКЛЮЧИТЬ"
-    fi
-
-    if [ "$action" = "ВЫКЛЮЧИТЬ" ]; then
-        echo -e "\n${YELLOW}Вы уверены что хотите выключить warper? (Y/n)${NC}"
-    else
-        echo -e "\n${YELLOW}Вы уверены что хотите включить warper? (Y/n)${NC}"
-    fi
-    read -r -e -p "Выбор: " conf
-
-    if [[ -z "$conf" || "$conf" == "Y" || "$conf" == "y" ]]; then
-        if [ "$action" = "ВЫКЛЮЧИТЬ" ]; then
-            echo -e "${YELLOW}Отключение WARPER...${NC}"
-              # Фиксируем трафик текущей сессии
-            traffic_finalize_session 2>/dev/null || true          
-            systemctl stop sing-box
-            systemctl disable sing-box 2>/dev/null
-            systemctl disable warper-autopatch 2>/dev/null
-            remove_iptables_rule FORWARD -o singbox-tun
-            remove_iptables_rule FORWARD -i singbox-tun
-            unpatch_kresd || {
-                echo -e "${RED}Ошибка при удалении патча DNS.${NC}"
-                sleep 2; return
-            }
-
-            # Удаляем IP-маршруты и ip rule
-            if [ "$(count_ip_ranges)" -gt 0 ]; then
-                remove_all_ip_routes || true
+    case "$sb$dns" in
+        11)
+            echo -e "\n${YELLOW}Выключить WARPER?${NC}"
+            if declare -F _tui_answer >/dev/null 2>&1; then
+                _tui_answer "Выбор [Y/n]:" y && target="disable"
+            else
+                local conf
+                read -r -e -p "Выбор [Y/n]: " conf || return
+                [[ -z "$conf" || "${conf,,}" =~ ^(y|yes|д|да)$ ]] && target="disable"
             fi
-
-            # Удаляем экспорт в AntiZapret и обновляем маршруты
-            if [ -f "$AZ_WARPER_INCLUDE_IPS" ]; then
-                echo -e "${CYAN}Удаление экспорта WARPER из AntiZapret...${NC}"
-                rm -f "$AZ_WARPER_INCLUDE_IPS"
-                export DEBIAN_FRONTEND=noninteractive
-                export SYSTEMD_PAGER=""
-                if bash /root/antizapret/doall.sh ip </dev/null >/dev/null 2>&1; then
-                    echo -e "${GREEN}Маршруты AntiZapret обновлены.${NC}"
-                else
-                    echo -e "${YELLOW}Предупреждение: не удалось обновить маршруты AntiZapret.${NC}"
-                fi
+            ;;
+        00)
+            echo -e "\n${YELLOW}Включить WARPER?${NC}"
+            if declare -F _tui_answer >/dev/null 2>&1; then
+                _tui_answer "Выбор [Y/n]:" y && target="enable"
+            else
+                local conf
+                read -r -e -p "Выбор [Y/n]: " conf || return
+                [[ -z "$conf" || "${conf,,}" =~ ^(y|yes|д|да)$ ]] && target="enable"
             fi
-
-            echo -e "${GREEN}WARPER успешно отключен!${NC}"
-        else
-            echo -e "${YELLOW}Включение WARPER...${NC}"
-            if ! validate_singbox_config; then sleep 2; return; fi
-            systemctl enable sing-box 2>/dev/null
-            systemctl start sing-box
-            if ! ensure_singbox_running; then sleep 2; return; fi
-            systemctl enable warper-autopatch 2>/dev/null
-            ensure_iptables_rule FORWARD -o singbox-tun
-            ensure_iptables_rule FORWARD -i singbox-tun
-            if ! patch_kresd >/dev/null 2>&1; then
-                echo -e "${RED}Не удалось применить патч DNS.${NC}"
-                sleep 2; return
+            ;;
+        10|01)
+            echo -e "\n${YELLOW}WARPER работает частично:${NC}"
+            if [ "$sb" = 1 ]; then
+                echo -e "  sing-box запущен, но DNS (kresd) не подключён."
+            else
+                echo -e "  DNS (kresd) подключён, но sing-box остановлен."
             fi
-            echo -e "${CYAN}Синхронизация IP-маршрутов...${NC}"
-            resync_ip_routes_if_needed
-            echo -e "${GREEN}WARPER успешно включен!${NC}"
+            echo -e " ${GREEN}1.${NC} Восстановить (включить WARPER полностью)"
+            echo -e " ${RED}2.${NC} Отключить WARPER полностью"
+            echo -e " ${CYAN}0.${NC} Отмена"
+            local pchoice
+            read -r -e -p "Выбор [0-2]: " pchoice || return
+            case "${pchoice:-}" in
+                1) target="enable" ;;
+                2) target="disable" ;;
+                *) return ;;
+            esac
+            ;;
+    esac
+
+    [ -n "$target" ] || return
+
+    if [ "$target" = "disable" ]; then
+        echo -e "${YELLOW}Отключение WARPER...${NC}"
+        traffic_finalize_session 2>/dev/null || true
+        systemctl stop sing-box
+        systemctl disable sing-box 2>/dev/null
+        systemctl disable warper-autopatch 2>/dev/null
+        remove_iptables_rule FORWARD -o singbox-tun
+        remove_iptables_rule FORWARD -i singbox-tun
+        unpatch_kresd || {
+            echo -e "${RED}Ошибка при удалении патча DNS.${NC}"
+            sleep 2; return
+        }
+
+        if [ "$(count_ip_ranges)" -gt 0 ]; then
+            remove_all_ip_routes || true
         fi
-        sleep 2
-    fi 
+
+        if [ -f "$AZ_WARPER_INCLUDE_IPS" ]; then
+            echo -e "${CYAN}Удаление экспорта WARPER из AntiZapret...${NC}"
+            rm -f "$AZ_WARPER_INCLUDE_IPS"
+            export DEBIAN_FRONTEND=noninteractive
+            export SYSTEMD_PAGER=""
+            if bash /root/antizapret/doall.sh ip </dev/null >/dev/null 2>&1; then
+                echo -e "${GREEN}Маршруты AntiZapret обновлены.${NC}"
+            else
+                echo -e "${YELLOW}Предупреждение: не удалось обновить маршруты AntiZapret.${NC}"
+            fi
+        fi
+
+        echo -e "${GREEN}WARPER успешно отключен!${NC}"
+    else
+        check_and_sync_warp_keys || return
+        echo -e "${YELLOW}Включение WARPER...${NC}"
+        if ! validate_singbox_config; then sleep 2; return; fi
+        systemctl enable sing-box 2>/dev/null
+        if ! systemctl is-active --quiet sing-box; then
+            systemctl start sing-box
+        fi
+        if ! ensure_singbox_running; then sleep 2; return; fi
+        systemctl enable warper-autopatch 2>/dev/null
+        ensure_iptables_rule FORWARD -o singbox-tun
+        ensure_iptables_rule FORWARD -i singbox-tun
+        if ! patch_kresd >/dev/null 2>&1; then
+            echo -e "${RED}Не удалось применить патч DNS.${NC}"
+            sleep 2; return
+        fi
+        echo -e "${CYAN}Синхронизация IP-маршрутов...${NC}"
+        ensure_subnet_in_include_ips
+        resync_ip_routes_if_needed
+        echo -e "${GREEN}WARPER успешно включен!${NC}"
+    fi
+    sleep 2
 }
 
 # ===== Версионирование =====
 
 # Получает актуальную версию WARPER с GitHub.
 # Кэширует результат на 5 минут. Валидирует формат X.Y.Z.
+# При недоступности сети REMOTE_VER_CACHE остаётся пустым,
+# а в stdout возвращается LOCAL_VER (для обратной совместимости).
 get_remote_version() {
     local now
     now=$(date +%s)
     if (( now - REMOTE_VER_TIME > 300 )) || [ -z "$REMOTE_VER_CACHE" ]; then
-        local fetched
-        fetched=$(curl -4 -sf --max-time 2 "$REPO_URL/version" | tr -d '\r\n')
+        local fetched=""
+        fetched=$(curl -4 -sf --max-time 2 "$REPO_URL/version" 2>/dev/null | tr -d '\r\n' || true)
         if [[ "$fetched" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             REMOTE_VER_CACHE="$fetched"
         else
-            REMOTE_VER_CACHE="$LOCAL_VER"
+            REMOTE_VER_CACHE=""
         fi
         REMOTE_VER_TIME=$now
     fi
@@ -293,7 +336,11 @@ status_cmd() {
 
     if [ "$CURRENT_OUTBOUND_MODE" = "slave" ]; then
         echo "slave server: $SLAVE_SERVER:$SLAVE_PORT"
-        echo "slave key: $SLAVE_PASSWORD"
+        if [ -n "$SLAVE_PASSWORD" ]; then
+            echo "slave key: ${SLAVE_PASSWORD:0:4}… (скрыт; полный ключ: клавиша K в меню)"
+        else
+            echo "slave key: не задан"
+        fi
     elif [ "$CURRENT_OUTBOUND_MODE" = "wg" ]; then
         load_wg_config
         echo "wg endpoint: $WG_ENDPOINT_HOST:$WG_ENDPOINT_PORT"

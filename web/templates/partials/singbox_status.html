@@ -1,3 +1,6 @@
+{% if status.error %}
+    {% include 'partials/status_error.html' %}
+{% else %}
 {% set sb = status.singbox %}
 
 <div class="space-y-6">
@@ -73,7 +76,7 @@
         <h3 class="text-sm font-semibold text-emerald-200 mb-4">Параметры</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-sm">
             <div class="flex justify-between border-b border-emerald-900/30 pb-2">
-                <span class="text-emerald-400/70">Log level</span>
+                <span class="text-emerald-400/70">Уровень логов</span>
                 <span class="text-emerald-100 font-mono">{{ sb.log_level }}</span>
             </div>
             <div class="flex justify-between border-b border-emerald-900/30 pb-2">
@@ -99,3 +102,4 @@
     </div>
 
 </div>
+{% endif %}

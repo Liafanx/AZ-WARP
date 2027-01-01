@@ -20,24 +20,25 @@
             · {{ ex.domains_count }} дом., {{ ex.ip_ranges_count }} CIDR
         </div>
     </div>
-    <button type="button" onclick="closeModal('modal-exit-detail')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none ml-4">&times;</button>
+    <button type="button" onclick="closeModal('modal-exit-detail')" aria-label="Закрыть"
+            class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none ml-4 rounded-lg">&times;</button>
 </div>
 
 <!-- Вкладки -->
-<div class="px-6 pt-3 border-b border-emerald-900/40 flex gap-2 bg-surface-900">
-    <button type="button"
+<div role="tablist" class="px-6 pt-3 border-b border-emerald-900/40 flex flex-wrap gap-2 bg-surface-900">
+    <button type="button" role="tab" aria-selected="true"
             data-exit-tab-btn="domains"
             onclick="switchExitDetailTab('domains')"
             class="px-3 py-2 text-xs font-medium rounded-t-lg border bg-brand-700/30 text-emerald-100 border-brand-600/50 transition">
         Домены и списки ({{ ex.domains_count }})
     </button>
-    <button type="button"
+    <button type="button" role="tab" aria-selected="false"
             data-exit-tab-btn="ips"
             onclick="switchExitDetailTab('ips')"
             class="px-3 py-2 text-xs font-medium rounded-t-lg border border-transparent text-emerald-400/70 hover:text-emerald-200 transition">
         IP-подсети ({{ ex.ip_ranges_count }})
     </button>
-    <button type="button"
+    <button type="button" role="tab" aria-selected="false"
             data-exit-tab-btn="params"
             onclick="switchExitDetailTab('params')"
             class="px-3 py-2 text-xs font-medium rounded-t-lg border border-transparent text-emerald-400/70 hover:text-emerald-200 transition">
@@ -88,7 +89,7 @@
 
         <!-- Установленные каталоги v2fly -->
         <div class="p-4 bg-surface-950 border border-emerald-900/40 rounded-lg">
-            <div class="flex items-center justify-between mb-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold">Каталоги доменов (v2fly)</div>
                 <a href="{{ url_for('catalog_page') }}" class="text-xs text-brand-400 hover:text-brand-300">Установить каталоги →</a>
             </div>
@@ -118,10 +119,10 @@
 
         <!-- Редактор exits/<id>/domains.txt -->
         <div>
-            <div class="flex items-center justify-between mb-2">
-                <div>
-                    <div class="text-sm font-semibold text-emerald-200">Свои домены выхода ({{ ex.custom_domains_count }})</div>
-                    <div class="text-[11px] text-emerald-500/60 font-mono">{{ ex.domains_file }}</div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div class="min-w-0">
+                    <label for="exit-domains-ta-{{ ex.id }}" class="block text-sm font-semibold text-emerald-200">Свои домены выхода ({{ ex.custom_domains_count }})</label>
+                    <div class="text-[11px] text-emerald-500/60 font-mono break-all">{{ ex.domains_file }}</div>
                 </div>
                 <button type="button"
                         onclick="reloadTextarea('exit-domains-ta-{{ ex.id }}', '{{ url_for('htmx_exit_domains_content', exit_id=ex.id) }}')"
@@ -129,16 +130,27 @@
                     ↻ Перечитать
                 </button>
             </div>
-            <form hx-post="{{ url_for('htmx_exit_domains_save', exit_id=ex.id) }}" hx-swap="none">
+            {% if domains_error %}
+                <div role="alert" class="mb-3 p-3 rounded-lg border border-red-700/60 bg-red-900/30 text-red-200 text-xs">
+                    Не удалось прочитать файл доменов: {{ domains_error }}. Нажмите «Перечитать».
+                </div>
+            {% endif %}
+            <form hx-post="{{ url_for('htmx_exit_domains_save', exit_id=ex.id) }}"
+                  hx-swap="none"
+                  hx-on::after-request="if(warperRequestOk(event)){window._exitSavedField='domains';}">
                 <textarea id="exit-domains-ta-{{ ex.id }}"
                           name="content"
                           rows="12"
                           spellcheck="false"
+                          data-draft-key="domains"
+                          data-guard-empty="1"
+                          data-had-content="{{ '1' if ex.custom_domains_count > 0 else '0' }}"
+                          data-load-failed="{{ '1' if domains_error else '0' }}"
                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none resize-y">{{ domains_text }}</textarea>
-                <div class="flex items-center justify-between mt-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
                     <span class="text-xs text-emerald-500/60">Один домен на строку. Комментарии (#) сохраняются.</span>
-                    <button type="submit"
-                            class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-medium transition flex items-center gap-2">
+                    <button type="submit" {% if domains_error %}disabled{% endif %}
+                            class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-medium transition flex items-center gap-2 disabled:opacity-50">
                         <span class="htmx-indicator inline-block w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
                         💾 Сохранить домены
                     </button>
@@ -149,10 +161,10 @@
 
     <!-- ===== Вкладка 2: IP-подсети (CIDR) ===== -->
     <div data-exit-tab-panel="ips" class="hidden space-y-3">
-        <div class="flex items-center justify-between">
-            <div>
-                <div class="text-sm font-semibold text-emerald-200">IPv4-подсети (CIDR) выхода ({{ ex.ip_ranges_count }})</div>
-                <div class="text-[11px] text-emerald-500/60 font-mono">{{ ex.ip_ranges_file }}</div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+                <label for="exit-ips-ta-{{ ex.id }}" class="block text-sm font-semibold text-emerald-200">IPv4-подсети (CIDR) выхода ({{ ex.ip_ranges_count }})</label>
+                <div class="text-[11px] text-emerald-500/60 font-mono break-all">{{ ex.ip_ranges_file }}</div>
             </div>
             <button type="button"
                     onclick="reloadTextarea('exit-ips-ta-{{ ex.id }}', '{{ url_for('htmx_exit_ips_content', exit_id=ex.id) }}')"
@@ -160,16 +172,27 @@
                 ↻ Перечитать
             </button>
         </div>
-        <form hx-post="{{ url_for('htmx_exit_ips_save', exit_id=ex.id) }}" hx-swap="none">
+        {% if ips_error %}
+            <div role="alert" class="p-3 rounded-lg border border-red-700/60 bg-red-900/30 text-red-200 text-xs">
+                Не удалось прочитать файл подсетей: {{ ips_error }}. Нажмите «Перечитать».
+            </div>
+        {% endif %}
+        <form hx-post="{{ url_for('htmx_exit_ips_save', exit_id=ex.id) }}"
+              hx-swap="none"
+              hx-on::after-request="if(warperRequestOk(event)){window._exitSavedField='ips';}">
             <textarea id="exit-ips-ta-{{ ex.id }}"
                       name="content"
                       rows="14"
                       spellcheck="false"
+                      data-draft-key="ips"
+                      data-guard-empty="1"
+                      data-had-content="{{ '1' if ex.ip_ranges_count > 0 else '0' }}"
+                      data-load-failed="{{ '1' if ips_error else '0' }}"
                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none resize-y">{{ ips_text }}</textarea>
-            <div class="flex items-center justify-between mt-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-2">
                 <span class="text-xs text-emerald-500/60">Формат A.B.C.D/M (одиночный IP автоматически получит /32).</span>
-                <button type="submit"
-                        class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-medium transition flex items-center gap-2">
+                <button type="submit" {% if ips_error %}disabled{% endif %}
+                        class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-xs font-medium transition flex items-center gap-2 disabled:opacity-50">
                     <span class="htmx-indicator inline-block w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
                     💾 Сохранить подсети
                 </button>
@@ -185,21 +208,21 @@
               class="space-y-4">
 
             <div>
-                <label class="block text-xs text-emerald-300 mb-1">Отображаемое имя</label>
-                <input type="text" name="name" value="{{ ex.name }}" required
+                <label for="edit-exit-name-{{ ex.id }}" class="block text-xs text-emerald-300 mb-1">Отображаемое имя</label>
+                <input type="text" id="edit-exit-name-{{ ex.id }}" name="name" value="{{ ex.name }}" required
                        class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
             </div>
 
             {% if ex.kind == 'endpoint' %}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-surface-950/70 border border-emerald-900/30 rounded-lg">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">DNS-сервер (IPv4)</label>
-                    <input type="text" name="dns" value="{{ ex.dns_server or '' }}" placeholder="1.1.1.1 (пусто = сброс)"
+                    <label for="edit-exit-dns-{{ ex.id }}" class="block text-xs text-emerald-300 mb-1">DNS-сервер (IPv4)</label>
+                    <input type="text" id="edit-exit-dns-{{ ex.id }}" name="dns" value="{{ ex.dns_server or '' }}" placeholder="1.1.1.1 (пусто = сброс)"
                            class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Транспорт DNS</label>
-                    <select name="dns_transport"
+                    <label for="edit-exit-dns-tr-{{ ex.id }}" class="block text-xs text-emerald-300 mb-1">Транспорт DNS</label>
+                    <select id="edit-exit-dns-tr-{{ ex.id }}" name="dns_transport"
                             class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs focus:border-brand-500 focus:outline-none">
                         <option value="" {% if not ex.dns_transport %}selected{% endif %}>Общий ({{ ((status.get('singbox') or {}).get('dns_transport') or 'tcp')|upper }})</option>
                         <option value="tcp" {% if ex.dns_transport == 'tcp' %}selected{% endif %}>TCP</option>
@@ -207,8 +230,8 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">MTU (1280-1500)</label>
-                    <input type="number" name="mtu" min="1280" max="1500" value="{{ ex.mtu or '' }}" placeholder="пусто = авто"
+                    <label for="edit-exit-mtu-{{ ex.id }}" class="block text-xs text-emerald-300 mb-1">MTU (1280-1500)</label>
+                    <input type="number" id="edit-exit-mtu-{{ ex.id }}" name="mtu" min="1280" max="1500" value="{{ ex.mtu or '' }}" placeholder="пусто = авто"
                            class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
                 </div>
             </div>
@@ -218,13 +241,13 @@
             <div class="p-4 bg-surface-950/70 border border-emerald-900/30 rounded-lg space-y-3">
                 <label class="flex items-center gap-2 text-sm text-emerald-200 cursor-pointer">
                     <input type="checkbox" name="replace_source" value="1"
-                           onchange="document.getElementById('edit-source-fields-{{ ex.id }}').classList.toggle('hidden', !this.checked); if(this.checked){toggleExitProtoFields('edit-{{ ex.id }}', document.getElementById('edit-proto-{{ ex.id }}').value);}"
+                           onchange="toggleEditExitSource('{{ ex.id }}', this.checked)"
                            class="rounded border-emerald-700 bg-surface-950 text-brand-500">
                     <span>Заменить подключение (ссылку / .conf / .ovpn), сохранив все списки</span>
                 </label>
 
                 <div id="edit-source-fields-{{ ex.id }}" class="hidden space-y-3 pt-2 border-t border-emerald-900/30">
-                    <select name="protocol" id="edit-proto-{{ ex.id }}"
+                    <select name="protocol" id="edit-proto-{{ ex.id }}" disabled aria-label="Протокол нового подключения"
                             onchange="toggleExitProtoFields('edit-{{ ex.id }}', this.value)"
                             class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs focus:border-brand-500 focus:outline-none">
                         <option value="vless" {% if ex.protocol == 'vless' %}selected{% endif %}>VLESS / VLESS+Reality</option>
@@ -236,49 +259,49 @@
                     </select>
 
                     <div data-proto-box="edit-{{ ex.id }}" data-protos="vless hy2">
-                        <input type="text" name="link" placeholder="Новая ссылка vless:// или hy2://"
+                        <input type="text" name="link" placeholder="Новая ссылка vless:// или hy2://" disabled aria-label="Ссылка подключения"
                                class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
                     </div>
 
                     <div data-proto-box="edit-{{ ex.id }}" data-protos="ss" class="hidden space-y-2">
-                        <input type="text" name="ss_link" placeholder="ss://..."
+                        <input type="text" name="ss_link" placeholder="ss://..." disabled aria-label="Ссылка ss://"
                                class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
-                        <div class="grid grid-cols-3 gap-2">
-                            <input type="text" name="ss_server" placeholder="IP / домен"
-                                   class="col-span-2 px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
-                            <input type="number" name="ss_port" placeholder="8444" value="8444"
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input type="text" name="ss_server" placeholder="IP / домен" disabled aria-label="IP или домен сервера"
+                                   class="sm:col-span-2 px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
+                            <input type="number" name="ss_port" placeholder="8444" value="8444" min="1" max="65535" disabled aria-label="Порт Shadowsocks"
                                    class="px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
                         </div>
-                        <input type="password" name="ss_password" placeholder="Ключ Shadowsocks"
+                        <input type="password" name="ss_password" placeholder="Ключ Shadowsocks" disabled aria-label="Ключ Shadowsocks"
                                class="w-full px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
                     </div>
 
                     <div data-proto-box="edit-{{ ex.id }}" data-protos="wg" class="hidden space-y-2">
-                        <select name="wg_conf_path" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
+                        <select name="wg_conf_path" disabled aria-label="Конфиг WireGuard на сервере" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono">
                             <option value="">— выберите .conf или загрузите ниже —</option>
                             {% for cfg in wg_configs %}
                                 <option value="{{ cfg.path }}">{{ cfg.path }} ({{ cfg.endpoint }})</option>
                             {% endfor %}
                         </select>
-                        <input type="file" name="wg_file" accept=".conf,text/plain" class="w-full text-xs text-emerald-300">
+                        <input type="file" name="wg_file" accept=".conf,text/plain" disabled aria-label="Загрузить .conf WireGuard" class="w-full text-xs text-emerald-300">
                     </div>
 
                     <div data-proto-box="edit-{{ ex.id }}" data-protos="openvpn" class="hidden space-y-2">
-                        <select name="ovpn_conf_path" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
+                        <select name="ovpn_conf_path" disabled aria-label="Файл .ovpn на сервере" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono">
                             <option value="">— выберите .ovpn или загрузите ниже —</option>
                             {% for cfg in ovpn_configs %}
                                 <option value="{{ cfg.path }}">{{ cfg.name }} ({{ cfg.server }})</option>
                             {% endfor %}
                         </select>
-                        <input type="file" name="ovpn_file" accept=".ovpn,.conf,text/plain" class="w-full text-xs text-emerald-300">
-                        <div class="grid grid-cols-2 gap-2">
-                            <input type="text" name="ovpn_username" placeholder="Логин OpenVPN" class="px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs">
-                            <input type="password" name="ovpn_password" placeholder="Пароль OpenVPN" class="px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs">
+                        <input type="file" name="ovpn_file" accept=".ovpn,.conf,text/plain" disabled aria-label="Загрузить файл .ovpn" class="w-full text-xs text-emerald-300">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="text" name="ovpn_username" placeholder="Логин OpenVPN" disabled aria-label="Логин OpenVPN" class="px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs">
+                            <input type="password" name="ovpn_password" placeholder="Пароль OpenVPN" disabled aria-label="Пароль OpenVPN" class="px-3 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs">
                         </div>
                     </div>
 
                     <div data-proto-box="edit-{{ ex.id }}" data-protos="warp" class="hidden space-y-2">
-                        <select name="warp_source" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono">
+                        <select name="warp_source" disabled aria-label="Источник WARP-ключей" class="w-full px-3 py-2 bg-surface-900 border border-emerald-900/50 rounded-lg text-emerald-100 text-xs font-mono">
                             <option value="wgcf">wgcf</option>
                             <option value="system">system</option>
                             <option value="root">root</option>
@@ -286,7 +309,7 @@
                                 <option value="{{ k.path }}">{{ k.path }} ({{ k.address }})</option>
                             {% endfor %}
                         </select>
-                        <input type="file" name="warp_file" accept=".conf,text/plain" class="w-full text-xs text-emerald-300">
+                        <input type="file" name="warp_file" accept=".conf,text/plain" disabled aria-label="Загрузить .conf WARP" class="w-full text-xs text-emerald-300">
                     </div>
                 </div>
             </div>
@@ -305,7 +328,7 @@
             <div class="text-xs font-semibold text-red-300 mb-2">Удаление выхода</div>
             <form hx-post="{{ url_for('htmx_exit_remove', exit_id=ex.id) }}"
                   hx-swap="none"
-                  hx-on::after-request="if(event.detail.successful){closeModal('modal-exit-detail');}"
+                  hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-exit-detail');}"
                   data-confirm="Удалить выход '{{ ex.id }}'?"
                   class="flex flex-wrap items-center justify-between gap-3">
                 <label class="flex items-center gap-2 text-xs text-red-200/80 cursor-pointer">

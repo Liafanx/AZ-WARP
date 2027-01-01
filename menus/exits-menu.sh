@@ -291,25 +291,23 @@ exits_add_wizard() {
         [ -n "$mtu_val" ] && add_args+=(--mtu "$mtu_val")
     fi
 
-    local en_ans
-    read -r -e -p "Включить выход сразу? [Y/n]: " en_ans
-    if [[ "$en_ans" =~ ^[Nn]$ ]]; then
+    if _tui_answer "Включить выход сразу? [Y/n]" y; then
+        :
+    else
+        local rc=$?
+        [ "$rc" -eq 2 ] && return 0
         add_args+=(--disabled)
     fi
 
     echo -e "\n${YELLOW}Проверка и применение конфигурации...${NC}"
     if cli_exit "${add_args[@]}"; then
         echo -e ""
-        local do_test
-        read -r -e -p "Проверить связность выхода сейчас? [y/N]: " do_test
-        if [[ "$do_test" =~ ^[Yy]$ ]]; then
+        if _tui_answer "Проверить связность выхода сейчас? [y/N]" n; then
             echo -e "${CYAN}Тестирование выхода '${id}'...${NC}"
             cli_exit test "$id" || true
             read -r -p "Нажмите Enter..."
         fi
-        local do_open
-        read -r -e -p "Открыть настройки маршрутов этого выхода? [Y/n]: " do_open
-        if [[ -z "$do_open" || "$do_open" =~ ^[Yy]$ ]]; then
+        if _tui_answer "Открыть настройки маршрутов этого выхода? [Y/n]" y; then
             exits_manage_one "$id"
         fi
     else
@@ -528,15 +526,10 @@ exits_manage_one() {
             toggle_lbl="▶️  Включить выход"
         fi
 
-        echo -e "${CYAN}================================================${NC}"
-        echo -e "   🔀 ${YELLOW}ВЫХОД: ${id}${NC} (${name})"
-        echo -e "${CYAN}================================================${NC}"
-        echo -e " 📊 ${CYAN}Статус:${NC}     ${st_str} | Приоритет: ${YELLOW}#${pos}/${total}${NC}"
-        echo -e " 🌐 ${CYAN}Протокол:${NC}   ${proto} (${server}:${port})"
-        echo -e " 📁 ${CYAN}Домены:${NC}     ${YELLOW}${eff_cnt}${NC} всего (своих: ${cust_cnt})"
-        echo -e " 🔀 ${CYAN}IP-подсети:${NC} ${YELLOW}${ip_cnt}${NC} CIDR"
-        echo -e " 📦 ${CYAN}Списки:${NC}     ${lists:-нет}"
-        echo -e " 📚 ${CYAN}Каталоги:${NC}   ${cats:-нет}"
+        echo -e " ${CYAN}ВЫХОД:${NC} ${YELLOW}${id}${NC} (${name}) · ${st_str} · #${pos}/${total}"
+        echo -e " Протокол: ${proto} (${server}:${port})"
+        echo -e " Домены: ${YELLOW}${eff_cnt}${NC} (своих: ${cust_cnt}) | CIDR: ${YELLOW}${ip_cnt}${NC} | Списки: ${lists:-нет}"
+        [ -n "$cats" ] && echo -e " Каталоги: ${cats}"
         if [ "$conf_cnt" -gt 0 ]; then
             echo -e " ${YELLOW}⚠️  Пересечений с другими выходами: ${conf_cnt}${NC}"
         fi
@@ -584,9 +577,7 @@ exits_manage_one() {
                 fi
                 if [ "$eff_cnt" -gt "$cust_cnt" ]; then
                     echo -e "\n${CYAN}Всего активных доменов (включая списки/каталоги): ${eff_cnt}${NC}"
-                    local show_all
-                    read -r -e -p "Показать все ${eff_cnt} доменов? [y/N]: " show_all
-                    if [[ "$show_all" =~ ^[Yy]$ ]]; then
+                    if _tui_answer "Показать все ${eff_cnt} доменов? [y/N]" n; then
                         cli_exit domains "$id" list --all 2>/dev/null | nl -ba
                     fi
                 fi
@@ -670,11 +661,11 @@ exits_manage_one() {
             d|D)
                 echo -e "\n${RED}Удалить выход '${id}'?${NC}"
                 if prompt_confirm; then
-                    local keep_ans
-                    read -r -e -p "Сохранить файлы списков exits/${id}/*.txt? [y/N]: " keep_ans
-                    if [[ "$keep_ans" =~ ^[Yy]$ ]]; then
+                    if _tui_answer "Сохранить файлы списков exits/${id}/*.txt? [Y/n]" y; then
                         cli_exit remove "$id" --keep-files || true
                     else
+                        local keep_rc=$?
+                        [ "$keep_rc" -eq 2 ] && continue
                         cli_exit remove "$id" || true
                     fi
                     sleep 1
@@ -704,12 +695,9 @@ exits_menu() {
             sync_str="${YELLOW}⚠️  требуется синхронизация${NC}"
         fi
 
-        echo -e "${CYAN}================================================${NC}"
-        echo -e "   🔀 ${YELLOW}ДОПОЛНИТЕЛЬНЫЕ ВЫХОДЫ (MULTI-OUTBOUND)${NC}"
-        echo -e "${CYAN}================================================${NC}"
-        echo -e " 🎯 ${CYAN}По умолчанию (default):${NC} $(outbound_mode_label)"
-        echo -e " 📊 ${CYAN}Доп. выходов:${NC}           ${YELLOW}${count}${NC} (включено: ${GREEN}${enabled_cnt}${NC})"
-        echo -e " ⚙️  ${CYAN}Правила sing-box:${NC}       ${sync_str}"
+        echo -e " ${CYAN}ДОПОЛНИТЕЛЬНЫЕ ВЫХОДЫ (MULTI-OUTBOUND)${NC}"
+        echo -e " По умолчанию: $(outbound_mode_label)"
+        echo -e " Выходов: ${YELLOW}${count}${NC} (включено: ${GREEN}${enabled_cnt}${NC}) | Правила: ${sync_str}"
         if [ "$warn_cnt" -gt 0 ]; then
             echo -e " ${YELLOW}⚠️  Пересечений правил: ${warn_cnt} (нажмите C для деталей)${NC}"
         fi
@@ -719,7 +707,7 @@ exits_menu() {
         if [ "$count" -eq 0 ]; then
             echo -e " ${YELLOW}Дополнительных выходов пока нет.${NC}"
         else
-            echo -e " ${CYAN}Приоритет правил (1 = высший; выберите номер для настройки):${NC}"
+            echo -e " ${CYAN}Приоритет (1 = высший; выберите номер):${NC}"
             local eid line
             while IFS= read -r eid; do
                 [ -z "$eid" ] && continue
@@ -731,7 +719,7 @@ exits_menu() {
                 echo -e "$line"
             done < <(jq -r '.[] |
                 " " + (.position | tostring) + ". " +
-                (if .enabled then "🟢 " else "🔴 " end) +
+                (if .enabled then "🟢 (вкл)  " else "🔴 (выкл) " end) +
                 .id + " — " + .protocol_label +
                 " (" + (.server // "?") + ":" + ((.port // (.ports[0] // "?")) | tostring) + ")" +
                 " [" + (.domains_count | tostring) + " дом., " + (.ip_ranges_count | tostring) + " CIDR]"
@@ -789,22 +777,11 @@ exits_menu() {
                 read -r -p "Нажмите Enter..."
                 ;;
             r|R)
-                echo -e "\n${YELLOW}Синхронизация правил выходов...${NC}"
-                rebuild_master_file
-                if is_warper_active; then
-                    exits_sync_runtime || true
-                    patch_kresd >/dev/null 2>&1 || true
-                    if [ "$(count_ip_ranges)" -gt 0 ]; then
-                        sync_ip_ranges >/dev/null 2>&1 || true
-                    fi
+                if ! _tui_sync_rules; then
+                    read -r -p "Нажмите Enter..."
                 else
-                    sync_domains
-                    if [ -f "$SINGBOX_CONF" ]; then
-                        build_singbox_config_unified >/dev/null 2>&1 || true
-                    fi
+                    sleep 1
                 fi
-                echo -e "${GREEN}Синхронизация завершена.${NC}"
-                sleep 1
                 ;;
             0)
                 return 0

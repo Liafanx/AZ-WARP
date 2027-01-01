@@ -192,6 +192,7 @@ def _result_partial(ok, message, refresh_target=None):
 
     resp = make_response("", 204)
     resp.headers["HX-Trigger"] = header_value
+    resp.headers["X-Warper-Ok"] = "1" if ok else "0"
     return resp
 
 def _absolute_web_settings_url(scheme: str, host: str | None = None) -> str:
@@ -268,6 +269,7 @@ def _https_switch_response(message: str, scheme: str, host: str | None = None):
     logout_user()
     resp = make_response("", 204)
     resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+    resp.headers["X-Warper-Ok"] = "1"
     _clear_auth_cookies(resp)
     return resp
 
@@ -399,14 +401,17 @@ def exits_page():
 @app.route("/htmx/status-summary")
 @login_required
 def htmx_status_summary():
-    status = api.get_status()
+    status = api.get_status(force=True)
     return render_template("partials/status_summary.html", status=status)
 
 
 @app.route("/htmx/toggle-warper", methods=["POST"])
 @login_required
 def htmx_toggle_warper():
-    ok, msg = api.toggle_warper()
+    action = request.form.get("action", "").strip().lower()
+    if action not in ("", "enable", "disable"):
+        return _result_partial(False, "Недопустимое действие")
+    ok, msg = api.toggle_warper(action or None)
     return _result_partial(ok, msg, "refreshAll")
 
 
@@ -477,7 +482,8 @@ def htmx_domain_bulk_add():
     msg = "Добавлено: %d, пропущено: %d, ошибок: %d" % (
         result["added_count"], result["skipped_count"], result["error_count"]
     )
-    return _result_partial(True, msg, "refreshDomains")
+    ok = not (result["added_count"] == 0 and result["skipped_count"] == 0 and result["error_count"] > 0)
+    return _result_partial(ok, msg, "refreshDomains" if result["added_count"] > 0 else None)
 
 
 @app.route("/htmx/domains/delete", methods=["POST"])
@@ -512,9 +518,10 @@ def htmx_domain_sync():
 @login_required
 def htmx_domains_file_content():
     """Возвращает только пользовательские домены для редактирования."""
-    text = api.get_user_domains_block()
+    ok, text = api.get_user_domains_block_result()
+    status_code = 200 if ok else 500
     # Возвращаем как plain text, JS сам подставит в textarea.value
-    return text, 200, {
+    return text, status_code, {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
     }
@@ -565,7 +572,8 @@ def htmx_ip_bulk_add():
     msg = "Добавлено: %d, пропущено: %d, ошибок: %d" % (
         result["added_count"], result["skipped_count"], result["error_count"]
     )
-    return _result_partial(True, msg, "refreshIpRanges")
+    ok = not (result["added_count"] == 0 and result["skipped_count"] == 0 and result["error_count"] > 0)
+    return _result_partial(ok, msg, "refreshIpRanges" if result["added_count"] > 0 else None)
 
 
 @app.route("/htmx/ip-ranges/delete", methods=["POST"])
@@ -603,8 +611,9 @@ def htmx_ip_export_toggle():
 @app.route("/htmx/ip-ranges/file-content")
 @login_required
 def htmx_ip_ranges_file_content():
-    text = api.get_ip_ranges_content()
-    return text, 200, {
+    ok, text = api.get_ip_ranges_content_result()
+    status_code = 200 if ok else 500
+    return text, status_code, {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
     }
@@ -714,7 +723,7 @@ def _extract_exit_source_from_request(proto: str):
 def htmx_exits_list():
     exits = api.list_exits()
     conflicts = api.get_exit_conflicts()
-    status = api.get_status()
+    status = api.get_status(force=True)
     return render_template(
         "partials/exits_list.html",
         exits=exits,
@@ -767,16 +776,20 @@ def htmx_exit_detail(exit_id):
     info = api.get_exit(exit_id)
     if not info:
         return '<div class="p-6 text-red-300 text-sm">Выход не найден</div>', 404
+    domains_ok, domains_text = api.get_exit_domains_text_result(exit_id)
+    ips_ok, ips_text = api.get_exit_ips_text_result(exit_id)
     return render_template(
         "partials/exit_detail.html",
         ex=info,
-        domains_text=api.get_exit_domains_text(exit_id),
-        ips_text=api.get_exit_ips_text(exit_id),
+        domains_text=domains_text if domains_ok else "",
+        domains_error="" if domains_ok else domains_text,
+        ips_text=ips_text if ips_ok else "",
+        ips_error="" if ips_ok else ips_text,
         installed_catalogs=api.catalog_get_installed(),
         warp_keys=api.list_warp_keys(),
         wg_configs=api.list_wg_configs(),
         ovpn_configs=api.list_ovpn_configs(),
-        status=api.get_status(),
+        status=api.get_status(force=True),
     )
 
 
@@ -861,8 +874,8 @@ def htmx_exit_catalog_toggle(exit_id):
 @app.route("/htmx/exits/<exit_id>/domains-content")
 @login_required
 def htmx_exit_domains_content(exit_id):
-    text = api.get_exit_domains_text(exit_id)
-    return text, 200, {
+    ok, text = api.get_exit_domains_text_result(exit_id)
+    return text, (200 if ok else 500), {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
     }
@@ -879,8 +892,8 @@ def htmx_exit_domains_save(exit_id):
 @app.route("/htmx/exits/<exit_id>/ips-content")
 @login_required
 def htmx_exit_ips_content(exit_id):
-    text = api.get_exit_ips_text(exit_id)
-    return text, 200, {
+    ok, text = api.get_exit_ips_text_result(exit_id)
+    return text, (200 if ok else 500), {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
     }
@@ -906,7 +919,7 @@ def htmx_exit_test(exit_id):
 @app.route("/htmx/singbox-status")
 @login_required
 def htmx_singbox_status():
-    status = api.get_status()
+    status = api.get_status(force=True)
     return render_template("partials/singbox_status.html", status=status)
 
 
@@ -1046,6 +1059,13 @@ def htmx_mode_slave():
             return _result_partial(ok, msg, "refreshAll")
     port = request.form.get("port", "")
     password = request.form.get("password", "")
+    if not server.startswith("ss://") and not password:
+        current_status = api.get_status(force=True)
+        saved_pw = ((current_status.get("slave") or {}).get("password") or "").strip()
+        if saved_pw:
+            password = saved_pw
+        else:
+            return _result_partial(False, "Укажите ключ Shadowsocks")
     ok, msg = api.switch_to_slave(server, port, password)
     return _result_partial(ok, msg, "refreshAll")
 
@@ -1148,6 +1168,7 @@ def htmx_credentials():
             "redirectAfter": {"url": "/login", "delay": 1500},
         }
         resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+        resp.headers["X-Warper-Ok"] = "1"
         return resp
 
     return _result_partial(False, msg)
@@ -1318,6 +1339,7 @@ def htmx_catalog_refresh_cache():
     }
     resp = make_response("", 204)
     resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+    resp.headers["X-Warper-Ok"] = "1" if ok else "0"
     return resp
 
 
@@ -1453,6 +1475,7 @@ def htmx_web_change_port():
         }
         resp = make_response("", 204)
         resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+        resp.headers["X-Warper-Ok"] = "1"
         return resp
     return _result_partial(False, msg)
 
@@ -1469,6 +1492,7 @@ def htmx_web_restart():
         }
         resp = make_response("", 204)
         resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+        resp.headers["X-Warper-Ok"] = "1"
         return resp
     return _result_partial(False, msg)
 
@@ -1514,6 +1538,7 @@ def htmx_web_revoke_sessions():
         }
         resp = make_response("", 204)
         resp.headers["HX-Trigger"] = _json.dumps(triggers, ensure_ascii=True)
+        resp.headers["X-Warper-Ok"] = "1"
         return resp
     return _result_partial(False, msg)
 

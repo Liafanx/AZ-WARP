@@ -4,6 +4,9 @@
 {% block heading %}Настройки{% endblock %}
 
 {% block content %}
+{% if status.error %}
+    {% include 'partials/status_error.html' %}
+{% else %}
 
 <div class="space-y-6">
 
@@ -70,10 +73,10 @@
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
 
-            <!-- Log level -->
+            <!-- Уровень логов -->
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">Log level</label>
-                <select name="level"
+                <label for="settings-log-level" class="block text-sm text-emerald-300 mb-2">Уровень логов</label>
+                <select id="settings-log-level" name="level"
                         hx-post="{{ url_for('htmx_settings_log_level') }}"
                         hx-trigger="change"
                         hx-swap="none"
@@ -88,15 +91,15 @@
 
             <!-- MTU -->
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">MTU (1280-1500)</label>
+                <label for="settings-mtu" class="block text-sm text-emerald-300 mb-2">MTU (1280-1500)</label>
                 <form hx-post="{{ url_for('htmx_settings_mtu') }}"
                       hx-swap="none"
-                      class="flex gap-2">
-                    <input type="number" name="mtu" min="1280" max="1500" value="{{ status.singbox.mtu }}"
-                           class="flex-1 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                      class="flex flex-col sm:flex-row gap-2">
+                    <input type="number" id="settings-mtu" name="mtu" min="1280" max="1500" value="{{ status.singbox.mtu }}"
+                           class="flex-1 min-w-0 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                                   text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                     <button type="submit"
-                            class="px-3 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm transition">
+                            class="px-3 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm transition flex-shrink-0">
                         Применить
                     </button>
                 </form>
@@ -105,9 +108,9 @@
 
             <!-- DNS через туннель -->
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">DNS через туннель</label>
+                <label for="settings-dns-transport" class="block text-sm text-emerald-300 mb-2">DNS через туннель</label>
                 {% set dns_tr = status.singbox.dns_transport or 'tcp' %}
-                <select name="transport"
+                <select id="settings-dns-transport" name="transport"
                         hx-post="{{ url_for('htmx_settings_dns_transport') }}"
                         hx-trigger="change"
                         hx-swap="none"
@@ -133,13 +136,14 @@
               hx-on::before-request="this.querySelector('button').disabled=true; this.querySelector('button').innerText='Применяется... (до 60 сек)'"
               hx-on::after-request="this.querySelector('button').disabled=false; this.querySelector('button').innerText='Изменить'"
               data-confirm="Изменить fake-подсеть? Это пересоберёт всю маршрутизацию (30-60 сек)."
-              class="flex gap-2 max-w-md">
-            <input type="text" name="subnet" value="{{ status.subnet.fake }}"
+              class="flex flex-col sm:flex-row gap-2 max-w-md">
+            <input type="text" id="settings-subnet" name="subnet" value="{{ status.subnet.fake }}"
+                   aria-label="Fake-подсеть"
                    placeholder="198.20.0.0/24"
-                   class="flex-1 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                   class="flex-1 min-w-0 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                           text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
             <button type="submit"
-                    class="px-3 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm transition disabled:opacity-50">
+                    class="px-3 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm transition disabled:opacity-50 flex-shrink-0">
                 Изменить
             </button>
         </form>
@@ -152,33 +156,37 @@
         <div class="space-y-4">
 
             <!-- Автопатч -->
-            <div class="flex items-center justify-between border-b border-emerald-900/30 pb-4">
-                <div>
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-emerald-900/30 pb-4">
+                <div class="min-w-0">
                     <div class="text-sm text-emerald-100 font-medium">Автопатч DNS при загрузке</div>
                     <div class="text-xs text-emerald-500/60">Сохранять патч DNS (kresd) после перезагрузки сервера</div>
                 </div>
-                <div class="flex gap-2">
-                    <button hx-post="{{ url_for('htmx_settings_autopatch') }}"
+                <div class="flex flex-wrap gap-2 sm:shrink-0">
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_autopatch') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"1"}'
+                            aria-pressed="{{ 'true' if status.autopatch_enabled else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition
                             {% if status.autopatch_enabled %}
                                 bg-brand-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-brand-700/30
                             {% endif %}">
-                        Вкл
+                        Включить
                     </button>
-                    <button hx-post="{{ url_for('htmx_settings_autopatch') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_autopatch') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"0"}'
+                            aria-pressed="{{ 'true' if not status.autopatch_enabled else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition
                             {% if not status.autopatch_enabled %}
                                 bg-red-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-red-700/30
                             {% endif %}">
-                        Выкл
+                        Выключить
                     </button>
                 </div>
             </div>
@@ -195,36 +203,42 @@
                 </div>
 
                 <div class="flex flex-wrap gap-2 sm:shrink-0">
-                    <button hx-post="{{ url_for('htmx_settings_auto_resolve') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_auto_resolve') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"1"}'
+                            aria-pressed="{{ 'true' if auto_resolve else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition
                             {% if auto_resolve %}
                                 bg-brand-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-brand-700/30
                             {% endif %}">
-                        Вкл
+                        Включить
                     </button>
-                    <button hx-post="{{ url_for('htmx_settings_auto_resolve') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_auto_resolve') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"0"}'
+                            aria-pressed="{{ 'true' if not auto_resolve else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition
                             {% if not auto_resolve %}
                                 bg-red-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-red-700/30
                             {% endif %}">
-                        Выкл
+                        Выключить
                     </button>
-                    <button hx-post="{{ url_for('htmx_settings_resolve_sync') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_resolve_sync') }}"
                             hx-swap="none"
                             class="px-3 py-1.5 text-xs rounded transition bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-brand-700/30">
                         Сейчас
                     </button>
-                    <button hx-post="{{ url_for('htmx_settings_resolve_clean') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_resolve_clean') }}"
                             hx-swap="none"
-                            hx-confirm="Очистить весь блок RESOLVED?"
+                            data-confirm="Очистить весь блок RESOLVED?"
                             class="px-3 py-1.5 text-xs rounded transition bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-red-700/30">
                         Очистить
                     </button>
@@ -232,36 +246,40 @@
             </div>
 
             <!-- FullVPN -->
-            <div class="flex items-center justify-between">
-                <div>
-                    <div class="text-sm text-emerald-100 font-medium">FullVPN WARP-резолвинг</div>
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                    <div class="text-sm text-emerald-100 font-medium">Домены WARPER в FullVPN</div>
                     <div class="text-xs text-emerald-500/60">
                         Применять патч и для FullVPN-клиентов (kresd@2)
                         {% if status.vpn_warp_mode and status.vpn_warp_mode != 'off' %}<br><span class="text-emerald-500/60">встроенный WARP AntiZapret: {{ status.vpn_warp_mode }}</span>{% endif %}
                     </div>
                 </div>
-                <div class="flex gap-2">
-                    <button hx-post="{{ url_for('htmx_settings_fullvpn') }}"
+                <div class="flex flex-wrap gap-2 sm:shrink-0">
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_fullvpn') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"1"}'
+                            aria-pressed="{{ 'true' if status.fullvpn_warp_resolve == 'y' else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition disabled:opacity-30 disabled:cursor-not-allowed
                             {% if status.fullvpn_warp_resolve == 'y' %}
                                 bg-brand-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-brand-700/30
                             {% endif %}">
-                        Вкл
+                        Включить
                     </button>
-                    <button hx-post="{{ url_for('htmx_settings_fullvpn') }}"
+                    <button type="button"
+                            hx-post="{{ url_for('htmx_settings_fullvpn') }}"
                             hx-swap="none"
                             hx-vals='{"enable":"0"}'
+                            aria-pressed="{{ 'true' if status.fullvpn_warp_resolve != 'y' else 'false' }}"
                             class="px-3 py-1.5 text-xs rounded transition
                             {% if status.fullvpn_warp_resolve != 'y' %}
                                 bg-red-700 text-white
                             {% else %}
                                 bg-surface-950 border border-emerald-900/40 text-emerald-300 hover:bg-red-700/30
                             {% endif %}">
-                        Выкл
+                        Выключить
                     </button>
                 </div>
             </div>
@@ -273,20 +291,21 @@
 <!-- ===== Модалки режимов ===== -->
 
 <!-- WARP -->
-<div id="modal-mode-warp" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-warp" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-warp-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим WARP</h3>
-            <button onclick="closeModal('modal-mode-warp')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-warp-title" class="text-lg font-semibold text-emerald-100">Режим WARP</h3>
+            <button type="button" onclick="closeModal('modal-mode-warp')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
         <form hx-post="{{ url_for('htmx_mode_warp') }}"
               hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-warp');}"
-              class="p-6 space-y-4">
+              hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-warp');}"
+              class="flex-1 min-h-0 flex flex-col">
 
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">Источник WARP-ключей</label>
+            <div class="modal-body p-6 space-y-4 scroll-thin">
+                <div class="block text-sm text-emerald-300 mb-2">Источник WARP-ключей</div>
 
                 {% if warp_keys %}
                     <div class="space-y-2">
@@ -296,7 +315,7 @@
                                        {% if k.is_current %}checked{% endif %}
                                        class="mt-0.5">
                                 <div class="flex-1 min-w-0">
-                                    <div class="text-sm text-emerald-100 font-mono">{{ k.path }}</div>
+                                    <div class="text-sm text-emerald-100 font-mono break-all">{{ k.path }}</div>
                                     <div class="text-xs text-emerald-500/70">
                                         Источник: {{ k.source }} | Адрес: {{ k.address }}
                                         {% if k.is_current %}<span class="text-brand-400 ml-1">● текущий</span>{% endif %}
@@ -320,7 +339,7 @@
                 </label>
             </div>
 
-            <div class="flex justify-end gap-2 pt-2 border-t border-emerald-900/40">
+            <div class="modal-footer flex justify-end gap-2 px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
                 <button type="button" onclick="closeModal('modal-mode-warp')"
                         class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
                 <button type="submit"
@@ -334,83 +353,94 @@
 </div>
 
 <!-- Slave -->
-<div id="modal-mode-slave" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-slave" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-slave-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим Slave</h3>
-            <button onclick="closeModal('modal-mode-slave')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-slave-title" class="text-lg font-semibold text-emerald-100">Режим Slave</h3>
+            <button type="button" onclick="closeModal('modal-mode-slave')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
-        <form hx-post="{{ url_for('htmx_mode_slave') }}"
-              hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-slave');}"
-              class="px-6 pt-6 space-y-2">
-            <label class="block text-sm text-emerald-300">Ссылка из <span class="font-mono">warperslave link</span></label>
-            <div class="flex gap-2">
-                <input type="text" name="server" required placeholder="ss:// vless:// hy2://" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-                <button type="submit" class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Применить</button>
-            </div>
-            <p class="text-xs text-emerald-500/60">Протокол определяется по ссылке: vless:// и hy2:// включат режимы VLESS и Hysteria2.</p>
-        </form>
-        <div class="px-6 pt-4 text-xs text-emerald-500/60">…или вручную:</div>
-        <form hx-post="{{ url_for('htmx_mode_slave') }}"
-              hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-slave');}"
-              class="p-6 pt-3 space-y-4">
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">IP/домен донор-сервера</label>
-                <input type="text" name="server" required
-                       value="{{ status.slave.server }}"
-                       placeholder="example.com или 1.2.3.4"
-                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
-                              text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-            </div>
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">Порт</label>
-                <input type="number" name="port" required min="1" max="65535"
-                       value="{{ status.slave.port or 8444 }}"
-                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
-                              text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-            </div>
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">Ключ Shadowsocks</label>
-                <input type="text" name="password" required
-                       value="{{ status.slave.password }}"
-                       placeholder="ключ от warperslave"
-                       class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
-                              text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-            </div>
-            <div class="flex justify-end gap-2 pt-2 border-t border-emerald-900/40">
-                <button type="button" onclick="closeModal('modal-mode-slave')"
-                        class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
-                <button type="submit"
-                        class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
-                    <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                    Применить
-                </button>
-            </div>
-        </form>
+        <div class="modal-body p-6 space-y-5 scroll-thin">
+            <form hx-post="{{ url_for('htmx_mode_slave') }}"
+                  hx-swap="none"
+                  hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-slave');}"
+                  class="space-y-2">
+                <label for="slave-quick-link" class="block text-sm text-emerald-300">Ссылка из <span class="font-mono">warperslave link</span></label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <input type="text" id="slave-quick-link" name="server" required placeholder="ss:// vless:// hy2://" class="flex-1 min-w-0 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    <button type="submit" class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 flex-shrink-0"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Применить</button>
+                </div>
+                <p class="text-xs text-emerald-500/60">Протокол определяется по ссылке: vless:// и hy2:// включат режимы VLESS и Hysteria2.</p>
+            </form>
+            <div class="border-t border-emerald-900/40 pt-4 text-xs text-emerald-500/60">…или вручную:</div>
+            <form id="form-mode-slave-manual"
+                  hx-post="{{ url_for('htmx_mode_slave') }}"
+                  hx-swap="none"
+                  hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-slave');}"
+                  class="space-y-4">
+                {% set has_saved_ss_pw = (status.slave and status.slave.password) %}
+                <div>
+                    <label for="slave-manual-server" class="block text-sm text-emerald-300 mb-2">IP/домен донор-сервера</label>
+                    <input type="text" id="slave-manual-server" name="server" required
+                           value="{{ status.slave.server if status.slave else '' }}"
+                           placeholder="example.com или 1.2.3.4"
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                                  text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                </div>
+                <div>
+                    <label for="slave-manual-port" class="block text-sm text-emerald-300 mb-2">Порт</label>
+                    <input type="number" id="slave-manual-port" name="port" required min="1" max="65535"
+                           value="{{ (status.slave.port if status.slave else None) or 8444 }}"
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                                  text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                </div>
+                <div>
+                    <label for="slave-manual-password" class="block text-sm text-emerald-300 mb-2">Ключ Shadowsocks</label>
+                    <input type="password" id="slave-manual-password" name="password"
+                           {% if not has_saved_ss_pw %}required{% endif %}
+                           value=""
+                           autocomplete="new-password"
+                           placeholder="{% if has_saved_ss_pw %}сохранён — оставьте пустым, чтобы не менять{% else %}ключ от warperslave{% endif %}"
+                           class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
+                                  text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    {% if has_saved_ss_pw %}
+                    <p class="text-xs text-emerald-500/60 mt-1">Текущий ключ скрыт ради безопасности. Оставьте поле пустым, чтобы сохранить его.</p>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+        <div class="modal-footer flex justify-end gap-2 px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
+            <button type="button" onclick="closeModal('modal-mode-slave')"
+                    class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
+            <button type="submit" form="form-mode-slave-manual"
+                    class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
+                <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                Применить
+            </button>
+        </div>
     </div>
 </div>
 
 <!-- WG -->
-<div id="modal-mode-wg" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-wg" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-wg-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим WireGuard</h3>
-            <button onclick="closeModal('modal-mode-wg')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-wg-title" class="text-lg font-semibold text-emerald-100">Режим WireGuard</h3>
+            <button type="button" onclick="closeModal('modal-mode-wg')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
 
-        <div class="p-6 space-y-5">
+        <div class="modal-body p-6 space-y-5 scroll-thin">
 
             <!-- Существующие конфиги -->
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">Выбрать существующий конфиг</label>
+                <div class="block text-sm text-emerald-300 mb-2">Выбрать существующий конфиг</div>
                 {% if wg_configs %}
                     <form hx-post="{{ url_for('htmx_mode_wg') }}"
                           hx-swap="none"
-                          hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-wg');}"
+                          hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-wg');}"
                           class="space-y-2">
                         {% for cfg in wg_configs %}
                             <label class="flex items-start gap-3 p-3 bg-surface-950 border border-emerald-900/40 rounded-lg cursor-pointer hover:bg-emerald-900/20">
@@ -438,13 +468,13 @@
 
             <!-- Загрузить свой -->
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">Загрузить свой .conf файл</label>
+                <label for="wg-upload-file" class="block text-sm text-emerald-300 mb-2">Загрузить свой .conf файл</label>
                 <form hx-post="{{ url_for('htmx_wg_upload') }}"
                       hx-swap="none"
                       hx-encoding="multipart/form-data"
-                      hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-wg');}"
+                      hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-wg');}"
                       class="space-y-3">
-                    <input type="file" name="wg_file" accept=".conf,text/plain" required
+                    <input type="file" id="wg-upload-file" name="wg_file" accept=".conf,text/plain" required
                            class="w-full text-sm text-emerald-100 file:mr-3 file:py-2 file:px-4 file:rounded-lg
                                   file:border-0 file:bg-brand-700 file:text-white file:cursor-pointer hover:file:bg-brand-600">
                     <button type="submit"
@@ -457,40 +487,42 @@
                     Файл будет сохранён в /root/warper/. Cloudflare WARP-конфиги отклоняются.
                 </p>
             </div>
-
-            <div class="flex justify-end pt-2 border-t border-emerald-900/40">
-                <button onclick="closeModal('modal-mode-wg')"
-                        class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Закрыть</button>
-            </div>
+        </div>
+        <div class="modal-footer flex justify-end px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
+            <button type="button" onclick="closeModal('modal-mode-wg')"
+                    class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Закрыть</button>
         </div>
     </div>
 </div>
 
 <!-- VLESS -->
-<div id="modal-mode-vless" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-vless" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-vless-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим VLESS</h3>
-            <button onclick="closeModal('modal-mode-vless')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-vless-title" class="text-lg font-semibold text-emerald-100">Режим VLESS</h3>
+            <button type="button" onclick="closeModal('modal-mode-vless')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
         <form hx-post="{{ url_for('htmx_mode_proxy') }}"
               hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-vless');}"
-              class="p-6 space-y-4">
-            <input type="hidden" name="mode" value="vless">
-            {% if status.outbound_mode == 'vless' and status.outbound %}
-            <div class="text-xs text-emerald-400/80 p-3 bg-surface-950 rounded-lg border border-emerald-900/40">
-                Сейчас: <span class="font-mono">{{ status.outbound_label }}</span>
+              hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-vless');}"
+              class="flex-1 min-h-0 flex flex-col">
+            <div class="modal-body p-6 space-y-4 scroll-thin">
+                <input type="hidden" name="mode" value="vless">
+                {% if status.outbound_mode == 'vless' and status.outbound %}
+                <div class="text-xs text-emerald-400/80 p-3 bg-surface-950 rounded-lg border border-emerald-900/40 break-words">
+                    Сейчас: <span class="font-mono">{{ status.outbound_label }}</span>
+                </div>
+                {% endif %}
+                <div>
+                    <label for="mode-vless-link" class="block text-sm text-emerald-300 mb-2">Ссылка vless://</label>
+                    <textarea id="mode-vless-link" name="link" rows="4" required placeholder="vless://..."
+                              class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none"></textarea>
+                    <p class="text-xs text-emerald-500/60 mt-2">Поддерживаются Reality, TLS, ws, grpc, httpupgrade. Ссылку своего донора выдаёт <span class="font-mono">warperslave link</span>.</p>
+                </div>
             </div>
-            {% endif %}
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">Ссылка vless://</label>
-                <textarea name="link" rows="4" required placeholder="vless://..."
-                          class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none"></textarea>
-                <p class="text-xs text-emerald-500/60 mt-2">Поддерживаются Reality, TLS, ws, grpc, httpupgrade. Ссылку своего донора выдаёт <span class="font-mono">warperslave link</span>.</p>
-            </div>
-            <div class="flex justify-end gap-2 pt-2 border-t border-emerald-900/40">
+            <div class="modal-footer flex justify-end gap-2 px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
                 <button type="button" onclick="closeModal('modal-mode-vless')"
                         class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
                 <button type="submit" class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Применить</button>
@@ -500,30 +532,33 @@
 </div>
 
 <!-- Hysteria2 -->
-<div id="modal-mode-hy2" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-hy2" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-hy2-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим Hysteria2</h3>
-            <button onclick="closeModal('modal-mode-hy2')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-hy2-title" class="text-lg font-semibold text-emerald-100">Режим Hysteria2</h3>
+            <button type="button" onclick="closeModal('modal-mode-hy2')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
         <form hx-post="{{ url_for('htmx_mode_proxy') }}"
               hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-hy2');}"
-              class="p-6 space-y-4">
-            <input type="hidden" name="mode" value="hy2">
-            {% if status.outbound_mode == 'hy2' and status.outbound %}
-            <div class="text-xs text-emerald-400/80 p-3 bg-surface-950 rounded-lg border border-emerald-900/40">
-                Сейчас: <span class="font-mono">{{ status.outbound_label }}</span>
+              hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-hy2');}"
+              class="flex-1 min-h-0 flex flex-col">
+            <div class="modal-body p-6 space-y-4 scroll-thin">
+                <input type="hidden" name="mode" value="hy2">
+                {% if status.outbound_mode == 'hy2' and status.outbound %}
+                <div class="text-xs text-emerald-400/80 p-3 bg-surface-950 rounded-lg border border-emerald-900/40 break-words">
+                    Сейчас: <span class="font-mono">{{ status.outbound_label }}</span>
+                </div>
+                {% endif %}
+                <div>
+                    <label for="mode-hy2-link" class="block text-sm text-emerald-300 mb-2">Ссылка hy2://</label>
+                    <textarea id="mode-hy2-link" name="link" rows="4" required placeholder="hy2://..."
+                              class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none"></textarea>
+                    <p class="text-xs text-emerald-500/60 mt-2">Поддерживаются obfs salamander, диапазоны портов (mport) и пиннинг сертификата.</p>
+                </div>
             </div>
-            {% endif %}
-            <div>
-                <label class="block text-sm text-emerald-300 mb-2">Ссылка hy2://</label>
-                <textarea name="link" rows="4" required placeholder="hy2://..."
-                          class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none"></textarea>
-                <p class="text-xs text-emerald-500/60 mt-2">Поддерживаются obfs salamander, диапазоны портов (mport) и пиннинг сертификата.</p>
-            </div>
-            <div class="flex justify-end gap-2 pt-2 border-t border-emerald-900/40">
+            <div class="modal-footer flex justify-end gap-2 px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
                 <button type="button" onclick="closeModal('modal-mode-hy2')"
                         class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
                 <button type="submit" class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Применить</button>
@@ -533,20 +568,21 @@
 </div>
 
 <!-- OpenVPN -->
-<div id="modal-mode-openvpn" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-mode-openvpn" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-mode-openvpn-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
-            <h3 class="text-lg font-semibold text-emerald-100">Режим OpenVPN</h3>
-            <button onclick="closeModal('modal-mode-openvpn')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-lg">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-mode-openvpn-title" class="text-lg font-semibold text-emerald-100">Режим OpenVPN</h3>
+            <button type="button" onclick="closeModal('modal-mode-openvpn')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
-        <div class="p-6 space-y-5">
+        <div class="modal-body p-6 space-y-5 scroll-thin">
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">Выбрать существующий .ovpn</label>
+                <div class="block text-sm text-emerald-300 mb-2">Выбрать существующий .ovpn</div>
                 {% if ovpn_configs %}
                 <form hx-post="{{ url_for('htmx_mode_openvpn') }}"
                       hx-swap="none"
-                      hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-openvpn');}"
+                      hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-openvpn');}"
                       class="space-y-2">
                     {% for cfg in ovpn_configs %}
                     <label class="flex items-start gap-3 p-3 bg-surface-950 border border-emerald-900/40 rounded-lg cursor-pointer hover:bg-emerald-900/20">
@@ -562,9 +598,9 @@
                         </div>
                     </label>
                     {% endfor %}
-                    <div class="grid grid-cols-2 gap-2">
-                        <input type="text" name="username" placeholder="Логин" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-                        <input type="password" name="password" placeholder="Пароль" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input type="text" name="username" placeholder="Логин" aria-label="Логин OpenVPN" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                        <input type="password" name="password" placeholder="Пароль" aria-label="Пароль OpenVPN" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                     </div>
                     <button type="submit" class="w-full justify-center px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Применить выбранный</button>
                     <p class="text-xs text-emerald-500/60">Пустой логин — будут использованы сохранённые для этого файла.</p>
@@ -579,18 +615,18 @@
             <div class="border-t border-emerald-900/40"></div>
 
             <div>
-                <label class="block text-sm text-emerald-300 mb-2">Загрузить свой .ovpn</label>
+                <label for="ovpn-upload-file" class="block text-sm text-emerald-300 mb-2">Загрузить свой .ovpn</label>
                 <form hx-post="{{ url_for('htmx_ovpn_upload') }}"
                       hx-swap="none"
                       hx-encoding="multipart/form-data"
-                      hx-on::after-request="if(event.detail.successful){closeModal('modal-mode-openvpn');}"
+                      hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-mode-openvpn');}"
                       class="space-y-3">
-                    <input type="file" name="ovpn_file" accept=".ovpn,.conf,text/plain" required
+                    <input type="file" id="ovpn-upload-file" name="ovpn_file" accept=".ovpn,.conf,text/plain" required
                            class="w-full text-sm text-emerald-100 file:mr-3 file:py-2 file:px-4 file:rounded-lg
                                   file:border-0 file:bg-brand-700 file:text-white file:cursor-pointer hover:file:bg-brand-600">
-                    <div class="grid grid-cols-2 gap-2">
-                        <input type="text" name="username" placeholder="Логин" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-                        <input type="password" name="password" placeholder="Пароль" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input type="text" name="username" placeholder="Логин" aria-label="Логин нового OpenVPN" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
+                        <input type="password" name="password" placeholder="Пароль" aria-label="Пароль нового OpenVPN" class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                     </div>
                     <button type="submit" class="w-full justify-center px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2"><span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>Загрузить и применить</button>
                 </form>
@@ -599,13 +635,13 @@
                     они запоминаются для каждого файла отдельно.
                 </p>
             </div>
-
-            <div class="flex justify-end pt-2 border-t border-emerald-900/40">
-                <button onclick="closeModal('modal-mode-openvpn')"
-                        class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Закрыть</button>
-            </div>
+        </div>
+        <div class="modal-footer flex justify-end px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
+            <button type="button" onclick="closeModal('modal-mode-openvpn')"
+                    class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Закрыть</button>
         </div>
     </div>
 </div>
 
+{% endif %}
 {% endblock %}

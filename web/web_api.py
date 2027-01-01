@@ -77,12 +77,22 @@ def get_doctor() -> list[dict[str, Any]]:
     return result.data or []
 
 
-def toggle_warper() -> tuple[bool, str]:
-    return _to_tuple(_api.toggle())
+def _mut(result) -> tuple[bool, str]:
+    """Инвалидирует кэш статуса после мутирующей операции и возвращает (ok, message)."""
+    _invalidate_status_cache()
+    return _to_tuple(result)
+
+
+def toggle_warper(action: str | None = None) -> tuple[bool, str]:
+    if action == "enable":
+        return _mut(_api.enable())
+    if action == "disable":
+        return _mut(_api.disable())
+    return _mut(_api.toggle())
 
 
 def patch_kresd() -> tuple[bool, str]:
-    return _to_tuple(_api.patch_kresd())
+    return _mut(_api.patch_kresd())
 
 
 # =====================================================================
@@ -103,7 +113,7 @@ def get_domains(filter_type: str | None = None, search: str | None = None) -> li
 
 
 def add_domain(domain: str) -> tuple[bool, str]:
-    return _to_tuple(_api.add_domain(domain))
+    return _mut(_api.add_domain(domain))
 
 
 def add_domains_bulk(domains: list[str]) -> dict[str, Any]:
@@ -120,6 +130,7 @@ def add_domains_bulk(domains: list[str]) -> dict[str, Any]:
                 added.append(d)
         else:
             errors.append({"domain": d, "error": result.message[:200]})
+    _invalidate_status_cache()
     return {
         "added_count": len(added), "skipped_count": len(skipped),
         "error_count": len(errors), "added": added, "skipped": skipped, "errors": errors,
@@ -127,40 +138,47 @@ def add_domains_bulk(domains: list[str]) -> dict[str, Any]:
 
 
 def remove_domain(domain: str) -> tuple[bool, str]:
-    return _to_tuple(_api.remove_domain(domain))
+    return _mut(_api.remove_domain(domain))
 
 
 def toggle_list(list_name: str, enable: bool) -> tuple[bool, str]:
     if list_name not in ("gemini", "chatgpt"):
         return False, "Неизвестный список"
     if enable:
-        return _to_tuple(_api.enable_list(list_name))
-    return _to_tuple(_api.disable_list(list_name))
+        return _mut(_api.enable_list(list_name))
+    return _mut(_api.disable_list(list_name))
 
 
 def sync_domains() -> tuple[bool, str]:
-    return _to_tuple(_api.sync_domains())
+    return _mut(_api.sync_domains())
+
+
+def get_user_domains_block_result() -> tuple[bool, str]:
+    """Возвращает (ok, text_or_error) для пользовательского блока domains.txt."""
+    result = _api.get_user_domains_text()
+    if result.ok:
+        return True, result.data if isinstance(result.data, str) else ""
+    return False, result.message or "Не удалось прочитать список доменов"
 
 
 def get_user_domains_block() -> str:
     """Возвращает пользовательский блок domains.txt (через warper_api)."""
-    result = _api.get_user_domains_text()
-    return result.data if result.ok else ""
+    ok, text = get_user_domains_block_result()
+    return text if ok else ""
 
 def save_user_domains_block(text: str) -> tuple[bool, str]:
     """Сохраняет пользовательский блок domains.txt (через warper_api)."""
-    result = _api.save_user_domains_text(text)
-    return result.ok, result.message
+    return _mut(_api.save_user_domains_text(text))
 
 
 def update_lists() -> tuple[bool, str]:
     """Обновляет встроенные списки доменов из репозитория."""
-    return _to_tuple(_api.update_lists())
+    return _mut(_api.update_lists())
 
 
 def clear_ip_routes() -> tuple[bool, str]:
     """Удаляет применённые IP-маршруты, файл не трогает."""
-    return _to_tuple(_api.clear_ip_routes())
+    return _mut(_api.clear_ip_routes())
 
 
 def get_subnets() -> dict:
@@ -194,7 +212,7 @@ def get_active_ip_routes() -> list[str]:
 
 
 def add_ip_range(cidr: str) -> tuple[bool, str]:
-    return _to_tuple(_api.add_ip_range(cidr))
+    return _mut(_api.add_ip_range(cidr))
 
 
 def add_ip_ranges_bulk(cidrs: list[str]) -> dict[str, Any]:
@@ -211,6 +229,7 @@ def add_ip_ranges_bulk(cidrs: list[str]) -> dict[str, Any]:
                 added.append(c)
         else:
             errors.append({"cidr": c, "error": result.message[:200]})
+    _invalidate_status_cache()
     return {
         "added_count": len(added), "skipped_count": len(skipped),
         "error_count": len(errors), "added": added, "skipped": skipped, "errors": errors,
@@ -218,31 +237,38 @@ def add_ip_ranges_bulk(cidrs: list[str]) -> dict[str, Any]:
 
 
 def remove_ip_range(cidr: str) -> tuple[bool, str]:
-    return _to_tuple(_api.remove_ip_range(cidr))
+    return _mut(_api.remove_ip_range(cidr))
 
 
 def sync_ip_ranges() -> tuple[bool, str]:
-    return _to_tuple(_api.sync_ip_ranges())
+    return _mut(_api.sync_ip_ranges())
 
 
 def set_ip_route_mode(mode: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_ip_route_mode(mode))
+    return _mut(_api.set_ip_route_mode(mode))
 
 
 def set_ip_export(enable: bool) -> tuple[bool, str]:
-    return _to_tuple(_api.set_ip_export(enable))
+    return _mut(_api.set_ip_export(enable))
+
+
+def get_ip_ranges_content_result() -> tuple[bool, str]:
+    """Возвращает (ok, text_or_error) для содержимого ip-ranges.txt."""
+    result = _api.get_ip_ranges_text()
+    if result.ok:
+        return True, result.data if isinstance(result.data, str) else ""
+    return False, result.message or "Не удалось прочитать ip-ranges.txt"
 
 
 def get_ip_ranges_content() -> str:
     """Возвращает содержимое ip-ranges.txt (через warper_api)."""
-    result = _api.get_ip_ranges_text()
-    return result.data if result.ok else ""
+    ok, text = get_ip_ranges_content_result()
+    return text if ok else ""
 
 
 def save_ip_ranges_content(text: str) -> tuple[bool, str]:
     """Сохраняет содержимое ip-ranges.txt (через warper_api)."""
-    result = _api.save_ip_ranges_text(text)
-    return result.ok, result.message
+    return _mut(_api.save_ip_ranges_text(text))
 
 # =====================================================================
 #  Sing-box
@@ -250,15 +276,15 @@ def save_ip_ranges_content(text: str) -> tuple[bool, str]:
 
 def singbox_action(action: str) -> tuple[bool, str]:
     if action == "start":
-        return _to_tuple(_api.singbox_start())
+        return _mut(_api.singbox_start())
     elif action == "stop":
-        return _to_tuple(_api.singbox_stop())
+        return _mut(_api.singbox_stop())
     elif action == "restart":
-        return _to_tuple(_api.singbox_restart())
+        return _mut(_api.singbox_restart())
     elif action == "enable":
-        return _to_tuple(_api.singbox_enable())
+        return _mut(_api.singbox_enable())
     elif action == "disable":
-        return _to_tuple(_api.singbox_disable())
+        return _mut(_api.singbox_disable())
     return False, "Недопустимое действие"
 
 
@@ -287,31 +313,31 @@ def get_logs(lines: int = 100, level_filter: str | None = None) -> list[dict[str
 # =====================================================================
 
 def set_log_level(level: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_log_level(level))
+    return _mut(_api.set_log_level(level))
 
 
 def set_dns_transport(transport: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_dns_transport(transport))
+    return _mut(_api.set_dns_transport(transport))
 
 
 def set_mtu(mtu: int) -> tuple[bool, str]:
-    return _to_tuple(_api.set_mtu(mtu))
+    return _mut(_api.set_mtu(mtu))
 
 
 def set_subnet(subnet: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_subnet(subnet))
+    return _mut(_api.set_subnet(subnet))
 
 
 def set_autopatch(enable: bool) -> tuple[bool, str]:
-    return _to_tuple(_api.set_autopatch(enable))
+    return _mut(_api.set_autopatch(enable))
 
 
 def set_fullvpn(enable: bool) -> tuple[bool, str]:
-    return _to_tuple(_api.set_fullvpn(enable))
+    return _mut(_api.set_fullvpn(enable))
 
 
 def set_auto_resolve(enable: bool) -> tuple[bool, str]:
-    return _to_tuple(_api.set_auto_resolve(enable))
+    return _mut(_api.set_auto_resolve(enable))
 
 
 def get_auto_resolve() -> bool:
@@ -321,23 +347,23 @@ def get_auto_resolve() -> bool:
 
 
 def resolve_sync(force: bool = False) -> tuple[bool, str]:
-    return _to_tuple(_api.resolve_sync(force))
+    return _mut(_api.resolve_sync(force))
 
 
 def resolve_clean(domain: str = "") -> tuple[bool, str]:
-    return _to_tuple(_api.resolve_clean(domain or None))
+    return _mut(_api.resolve_clean(domain or None))
 
 
 def switch_to_warp(key_source: str = "") -> tuple[bool, str]:
-    return _to_tuple(_api.set_mode_warp(key_source))
+    return _mut(_api.set_mode_warp(key_source))
 
 
 def switch_to_slave(server: str, port: str | int, password: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_mode_slave(server, port, password))
+    return _mut(_api.set_mode_slave(server, port, password))
 
 
 def switch_to_wg(conf_path: str) -> tuple[bool, str]:
-    return _to_tuple(_api.set_mode_wg(conf_path))
+    return _mut(_api.set_mode_wg(conf_path))
 
 
 def list_warp_keys() -> list[dict[str, Any]]:
@@ -495,42 +521,46 @@ def move_exit(exit_id: str, position: int) -> tuple[bool, str]:
     return _to_tuple(res)
 
 
-def get_exit_domains_text(exit_id: str) -> str:
+def get_exit_domains_text_result(exit_id: str) -> tuple[bool, str]:
     res = _api.get_exit_domains_text(exit_id)
-    return res.data if res.ok and isinstance(res.data, str) else ""
+    if res.ok:
+        return True, res.data if isinstance(res.data, str) else ""
+    return False, res.message or "Не удалось прочитать домены выхода"
+
+
+def get_exit_domains_text(exit_id: str) -> str:
+    ok, text = get_exit_domains_text_result(exit_id)
+    return text if ok else ""
 
 
 def save_exit_domains_text(exit_id: str, text: str) -> tuple[bool, str]:
-    res = _api.save_exit_domains_text(exit_id, text)
+    return _mut(_api.save_exit_domains_text(exit_id, text))
+
+
+def get_exit_ips_text_result(exit_id: str) -> tuple[bool, str]:
+    res = _api.get_exit_ips_text(exit_id)
     if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
+        return True, res.data if isinstance(res.data, str) else ""
+    return False, res.message or "Не удалось прочитать IP-подсети выхода"
 
 
 def get_exit_ips_text(exit_id: str) -> str:
-    res = _api.get_exit_ips_text(exit_id)
-    return res.data if res.ok and isinstance(res.data, str) else ""
+    ok, text = get_exit_ips_text_result(exit_id)
+    return text if ok else ""
 
 
 def save_exit_ips_text(exit_id: str, text: str) -> tuple[bool, str]:
-    res = _api.save_exit_ips_text(exit_id, text)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
+    return _mut(_api.save_exit_ips_text(exit_id, text))
 
 
 def toggle_exit_list(exit_id: str, list_name: str, enable: bool) -> tuple[bool, str]:
     res = _api.bind_exit_list(exit_id, list_name) if enable else _api.unbind_exit_list(exit_id, list_name)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
+    return _mut(res)
 
 
 def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[bool, str]:
     res = _api.bind_exit_catalog(exit_id, catalog_name) if enable else _api.unbind_exit_catalog(exit_id, catalog_name)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
+    return _mut(res)
 
 
 def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
@@ -550,14 +580,14 @@ def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 1
 def switch_to_proxy(mode: str, link: str) -> tuple[bool, str]:
     """VLESS или Hysteria2 по share-ссылке."""
     if mode == "vless":
-        return _to_tuple(_api.set_mode_vless(link))
+        return _mut(_api.set_mode_vless(link))
     if mode == "hy2":
-        return _to_tuple(_api.set_mode_hy2(link))
+        return _mut(_api.set_mode_hy2(link))
     return False, f"Неизвестный режим: {mode}"
 
 
 def switch_to_openvpn(conf_path: str, username: str = "", password: str = "") -> tuple[bool, str]:
-    return _to_tuple(_api.set_mode_openvpn(conf_path, username or None, password or None))
+    return _mut(_api.set_mode_openvpn(conf_path, username or None, password or None))
 
 
 def list_ovpn_configs() -> list[dict[str, str]]:
@@ -593,179 +623,6 @@ def upload_ovpn_config(filename: str, content: str) -> tuple[bool, str, str]:
         return False, f"Ошибка сохранения: {e}", ""
 
     return True, f"Конфиг сохранён: {target_path}", target_path
-
-
-def upload_warp_config(filename: str, content: str) -> tuple[bool, str, str]:
-    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(filename))
-    if not safe_name.endswith(".conf"):
-        safe_name += ".conf"
-
-    if "[Interface]" not in content or "PrivateKey" not in content or "[Peer]" not in content:
-        return False, "Файл не похож на WARP/WireGuard конфиг", ""
-
-    target_path = os.path.join("/root/warper", safe_name)
-    try:
-        with open(target_path, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.chmod(target_path, 0o600)
-    except OSError as e:
-        return False, f"Ошибка сохранения: {e}", ""
-
-    return True, f"Конфиг сохранён: {target_path}", target_path
-
-
-# =====================================================================
-#  Дополнительные выходы (multi-outbound)
-# =====================================================================
-
-def list_exits() -> list[dict[str, Any]]:
-    result = _api.list_exits()
-    return result.data if result.ok and isinstance(result.data, list) else []
-
-
-def get_exit(exit_id: str) -> dict[str, Any] | None:
-    result = _api.get_exit(exit_id)
-    return result.data if result.ok and isinstance(result.data, dict) else None
-
-
-def get_exit_conflicts() -> list[dict[str, Any]]:
-    result = _api.get_exit_conflicts()
-    return result.data if result.ok and isinstance(result.data, list) else []
-
-
-def add_exit(
-    exit_id: str,
-    protocol: str,
-    source: str,
-    *,
-    name: str | None = None,
-    dns: str | None = None,
-    dns_transport: str | None = None,
-    mtu: int | str | None = None,
-    username: str | None = None,
-    password: str | None = None,
-    port: int | str | None = None,
-    disabled: bool = False,
-) -> tuple[bool, str]:
-    res = _api.add_exit(
-        exit_id,
-        protocol,
-        source,
-        name=name,
-        dns=dns,
-        dns_transport=dns_transport,
-        mtu=mtu,
-        username=username,
-        password=password,
-        port=port,
-        disabled=disabled,
-    )
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def update_exit(
-    exit_id: str,
-    *,
-    protocol: str | None = None,
-    source: str | None = None,
-    name: str | None = None,
-    dns: str | None = None,
-    dns_transport: str | None = None,
-    mtu: int | str | None = None,
-    username: str | None = None,
-    password: str | None = None,
-    port: int | str | None = None,
-) -> tuple[bool, str]:
-    res = _api.update_exit(
-        exit_id,
-        protocol=protocol,
-        source=source,
-        name=name,
-        dns=dns,
-        dns_transport=dns_transport,
-        mtu=mtu,
-        username=username,
-        password=password,
-        port=port,
-    )
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def remove_exit(exit_id: str, keep_files: bool = False) -> tuple[bool, str]:
-    res = _api.remove_exit(exit_id, keep_files=keep_files)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def toggle_exit(exit_id: str, enable: bool) -> tuple[bool, str]:
-    res = _api.enable_exit(exit_id) if enable else _api.disable_exit(exit_id)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def move_exit(exit_id: str, position: int) -> tuple[bool, str]:
-    res = _api.move_exit(exit_id, position)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def get_exit_domains_text(exit_id: str) -> str:
-    res = _api.get_exit_domains_text(exit_id)
-    return res.data if res.ok and isinstance(res.data, str) else ""
-
-
-def save_exit_domains_text(exit_id: str, text: str) -> tuple[bool, str]:
-    res = _api.save_exit_domains_text(exit_id, text)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def get_exit_ips_text(exit_id: str) -> str:
-    res = _api.get_exit_ips_text(exit_id)
-    return res.data if res.ok and isinstance(res.data, str) else ""
-
-
-def save_exit_ips_text(exit_id: str, text: str) -> tuple[bool, str]:
-    res = _api.save_exit_ips_text(exit_id, text)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def toggle_exit_list(exit_id: str, list_name: str, enable: bool) -> tuple[bool, str]:
-    res = _api.bind_exit_list(exit_id, list_name) if enable else _api.unbind_exit_list(exit_id, list_name)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def toggle_exit_catalog(exit_id: str, catalog_name: str, enable: bool) -> tuple[bool, str]:
-    res = _api.bind_exit_catalog(exit_id, catalog_name) if enable else _api.unbind_exit_catalog(exit_id, catalog_name)
-    if res.ok:
-        _invalidate_status_cache()
-    return _to_tuple(res)
-
-
-def test_exit(exit_id: str, url: str = "https://api.ipify.org", timeout: int = 15) -> dict[str, Any]:
-    res = _api.test_exit(exit_id, url=url, timeout=timeout)
-    if isinstance(res.data, dict):
-        return res.data
-    return {
-        "id": exit_id,
-        "ok": res.ok,
-        "ip": None,
-        "http_code": None,
-        "latency_ms": None,
-        "error": None if res.ok else res.message,
-    }
 
 
 # =====================================================================
@@ -827,15 +684,15 @@ def catalog_preview(name: str) -> dict[str, Any]:
 
 
 def catalog_add(name: str) -> tuple[bool, str]:
-    return _to_tuple(_api.catalog_add(name))
+    return _mut(_api.catalog_add(name))
 
 
 def catalog_remove(name: str) -> tuple[bool, str]:
-    return _to_tuple(_api.catalog_remove(name))
+    return _mut(_api.catalog_remove(name))
 
 
 def catalog_update(name: str = "") -> tuple[bool, str]:
-    return _to_tuple(_api.catalog_update(name))
+    return _mut(_api.catalog_update(name))
 
 
 def catalog_refresh_cache() -> tuple[bool, str]:

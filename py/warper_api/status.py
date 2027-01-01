@@ -50,16 +50,18 @@ def is_active() -> bool:
     return bool(sb.get("running")) and bool(kr.get("patched"))
 
 
-def toggle() -> WarperResult:
+def toggle(action: str | None = None) -> WarperResult:
     """
-    Включить или выключить WARPER целиком.
+    Включить, выключить или переключить WARPER целиком.
 
-    Если WARPER активен — выключает (sing-box stop, unpatch kresd, удаление маршрутов).
-    Если неактивен — включает (sing-box start, patch kresd, синхронизация маршрутов).
+    Args:
+        action: 'enable' | 'disable' | None (переключить по текущему состоянию).
 
     Returns:
         WarperResult.
     """
+    if action in ("enable", "disable"):
+        return run_warper("toggle", action, timeout=180)
     return run_warper("toggle", timeout=180)
 
 

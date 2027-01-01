@@ -1,3 +1,6 @@
+{% if status.error %}
+    {% include 'partials/status_error.html' %}
+{% else %}
 {# Фрагмент списка дополнительных выходов и предупреждений о пересечениях #}
 
 {% if conflicts %}
@@ -101,7 +104,8 @@
                             hx-vals='{"position": "{{ ex.position - 1 }}"}'
                             hx-swap="none"
                             title="Повысить приоритет"
-                            class="px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 disabled:opacity-30 disabled:cursor-not-allowed">
+                            aria-label="Повысить приоритет выхода {{ ex.id }}"
+                            class="icon-btn px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 disabled:opacity-30 disabled:cursor-not-allowed">
                         ↑
                     </button>
                     <button type="button"
@@ -110,7 +114,8 @@
                             hx-vals='{"position": "{{ ex.position + 1 }}"}'
                             hx-swap="none"
                             title="Понизить приоритет"
-                            class="px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 border-l border-emerald-900/40 disabled:opacity-30 disabled:cursor-not-allowed">
+                            aria-label="Понизить приоритет выхода {{ ex.id }}"
+                            class="icon-btn px-2.5 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 text-emerald-300 border-l border-emerald-900/40 disabled:opacity-30 disabled:cursor-not-allowed">
                         ↓
                     </button>
                 </div>
@@ -141,15 +146,16 @@
                         {% else %}
                             bg-brand-700 hover:bg-brand-600 border-brand-600 text-white
                         {% endif %}">
-                    {% if ex.enabled %}Выкл{% else %}Вкл{% endif %}
+                    {% if ex.enabled %}Выключить{% else %}Включить{% endif %}
                 </button>
 
                 <button type="button"
                         hx-post="{{ url_for('htmx_exit_remove', exit_id=ex.id) }}"
                         hx-swap="none"
                         data-confirm="Удалить выход '{{ ex.id }}' и его файлы списков?"
-                        class="px-2.5 py-1.5 text-xs bg-red-900/20 hover:bg-red-900/40 border border-red-800/40 text-red-300 rounded-lg transition"
-                        title="Удалить выход">
+                        class="icon-btn px-2.5 py-1.5 text-xs bg-red-900/20 hover:bg-red-900/40 border border-red-800/40 text-red-300 rounded-lg transition"
+                        title="Удалить выход"
+                        aria-label="Удалить выход {{ ex.id }}">
                     ✕
                 </button>
             </div>
@@ -160,4 +166,5 @@
     </div>
     {% endfor %}
 </div>
+{% endif %}
 {% endif %}

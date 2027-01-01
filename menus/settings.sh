@@ -150,12 +150,12 @@ switch_outbound_mode() {
             echo -e "${YELLOW}Ссылку для своего донора выдаёт команда warperslave link.${NC}"
             if [ "$CURRENT_OUTBOUND_MODE" = "$mode" ]; then
                 echo -e "Текущее: ${GREEN}$(outbound_mode_label)${NC}"
-                echo -e "Enter без ссылки — пересобрать текущее подключение."
             fi
             local link=""
             read -r -p "Ссылка (Enter — отмена): " link
             if [ -z "$link" ]; then
-                [ "$CURRENT_OUTBOUND_MODE" = "$mode" ] && _menu_apply_mode "$mode" "$mode"
+                echo -e "${YELLOW}Отмена.${NC}"
+                sleep 1
                 return
             fi
             _menu_apply_mode "$mode" "$mode" _set_outbound "$mode" "$link"
@@ -268,7 +268,7 @@ settings_menu() {
         else
             FULLVPN_STAT="${RED}ВЫКЛ${NC}"
         fi
-        echo -e " ${CYAN}9.${NC} FullVPN WARP-резолвинг:        [$FULLVPN_STAT]"
+        echo -e " ${CYAN}9.${NC} Домены WARPER в FullVPN:       [$FULLVPN_STAT]"
         local AR_STAT
         if [ "$(cli_resolve status)" = "enabled" ]; then AR_STAT="${GREEN}ВКЛ${NC}"
         else AR_STAT="${RED}ВЫКЛ${NC}"; fi
@@ -300,76 +300,30 @@ settings_menu() {
 
             # ── Изменить fake-подсеть ─────────────────────────────────────
             4)
-                echo -e "\n${YELLOW}Внимание! Изменение подсети перезапустит службы.${NC}"
-                read -r -e -p "Вы уверены? [y/N]: " conf_sub
-                if [[ "$conf_sub" == "y" || "$conf_sub" == "Y" ]]; then
+                echo -e "\n${YELLOW}Внимание! Изменение подсети перезапустит службы и обновит маршруты AntiZapret.${NC}"
+                if prompt_confirm; then
                     while true; do
-                        read -r -e -p "Введите новую подсеть (X.X.X.0/XX) или пустое для отмены: " new_subnet
+                        read -r -e -p "Введите новую подсеть (X.X.X.0/XX) или пустое для отмены: " new_subnet || break
                         if [ -z "$new_subnet" ]; then
                             echo -e "${YELLOW}Отмена.${NC}"; sleep 1; break
                         fi
-                        if validate_subnet "$new_subnet"; then
-                            if subnet_conflicts "$new_subnet"; then
-                                echo -e "${YELLOW}Предупреждение: подсеть может конфликтовать.${NC}"
-                                read -r -e -p "Использовать? [y/N]: " force_subnet
-                                if [[ ! "$force_subnet" =~ ^[Yy]$ ]]; then continue; fi
-                            fi
-
-                            local old_subnet old_tun new_tun
-                            old_subnet="$SUBNET"
-                            old_tun="$TUN_IP"
-                            new_tun=$(calculate_tun_ip "$new_subnet")
-                            SUBNET="$new_subnet"
-                            TUN_IP="$new_tun"
-
-                            # Пересобираем конфиг
-                            if [ -f "$SINGBOX_TEMPLATE" ] && [ -s "$SINGBOX_TEMPLATE" ]; then
-                                if ! rebuild_config "$SINGBOX_TEMPLATE"; then
-                                    SUBNET="$old_subnet"; TUN_IP="$old_tun"
-                                    echo -e "${RED}Ошибка пересборки конфига.${NC}"
-                                    sleep 2; break
-                                fi
-                            else
-                                sed -i "s|\"$old_subnet\"|\"$new_subnet\"|g" "$SINGBOX_CONF"
-                                sed -i "s|\"$old_tun\"|\"$new_tun\"|g" "$SINGBOX_CONF"
-                                if ! validate_singbox_config; then
-                                    sed -i "s|\"$new_subnet\"|\"$old_subnet\"|g" "$SINGBOX_CONF"
-                                    sed -i "s|\"$new_tun\"|\"$old_tun\"|g" "$SINGBOX_CONF"
-                                    SUBNET="$old_subnet"; TUN_IP="$old_tun"
-                                    echo -e "${RED}Откат выполнен.${NC}"; sleep 2; break
-                                fi
-                            fi
-
-                            # Обновляем include-ips AntiZapret
-                            sed -i "\|$old_subnet|d" "$AZ_INC" 2>/dev/null
-                            grep -qxF "$new_subnet" "$AZ_INC" 2>/dev/null || \
-                                echo "$new_subnet" >> "$AZ_INC"
-                            normalize_include_ips "$AZ_INC"
-
-                            # Сохраняем warper.conf
-                            save_main_config
-
-                            # Обновляем маршруты AntiZapret
-                            echo -e "${YELLOW}⏳ Обновление маршрутов AntiZapret...${NC}"
-                            export DEBIAN_FRONTEND=noninteractive SYSTEMD_PAGER=""
-                            bash /root/antizapret/doall.sh </dev/null >/dev/null 2>&1
-
-                            # Перезапускаем sing-box со сбросом fake-IP кэша
-                            systemctl stop sing-box
-                            reset_fakeip_cache
-                            systemctl start sing-box
-                            if ! ensure_singbox_running; then sleep 2; break; fi
-                            ensure_iptables_rule FORWARD -o singbox-tun
-                            ensure_iptables_rule FORWARD -i singbox-tun
-
-                            # Пересинхронизируем IP-маршруты
-                            resync_ip_routes_if_needed
-
-                            echo -e "${GREEN}Подсеть успешно изменена!${NC}"
-                            sleep 2; break
-                        else
+                        if ! validate_subnet "$new_subnet"; then
                             echo -e "${RED}Некорректная подсеть!${NC}"
+                            continue
                         fi
+                        if subnet_conflicts "$new_subnet"; then
+                            echo -e "${YELLOW}Предупреждение: подсеть может конфликтовать с существующими сетями.${NC}"
+                            if ! prompt_confirm; then
+                                continue
+                            fi
+                        fi
+                        if cli_subnet "$new_subnet"; then
+                            echo -e "${GREEN}Подсеть успешно изменена: $new_subnet${NC}"
+                        else
+                            echo -e "${RED}Не удалось изменить подсеть.${NC}"
+                        fi
+                        read -r -p "Нажмите Enter..."
+                        break
                     done
                 fi
                 ;;
@@ -407,21 +361,21 @@ settings_menu() {
             # ── WARP-ключи ────────────────────────────────────────────────
             8) manage_warp_keys ;;
 
-            # ── Патч Kresd для full vpn конфигов ────────────────────────────────────────────────
+            # ── Патч Kresd для full vpn конфигов ──────────────────────────
             9)
                 if kresd_fullvpn_patched; then
                     if prompt_confirm; then
                         unpatch_kresd_fullvpn
                         FULLVPN_WARP_RESOLVE="n"
                         save_main_config
-                        echo -e "${YELLOW}FullVPN WARP-резолвинг отключён.${NC}"
+                        echo -e "${YELLOW}Домены WARPER в FullVPN отключены.${NC}"
                     fi
                 else
                     if prompt_confirm; then
                         if patch_kresd_fullvpn; then
                             FULLVPN_WARP_RESOLVE="y"
                             save_main_config
-                            echo -e "${GREEN}FullVPN WARP-резолвинг включён!${NC}"
+                            echo -e "${GREEN}Домены WARPER в FullVPN включены!${NC}"
                         fi
                     fi
                 fi

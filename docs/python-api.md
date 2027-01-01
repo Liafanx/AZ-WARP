@@ -110,7 +110,7 @@ from warper_api import WarperAPI
 w = WarperAPI()
 
 # Версия и статус
-print(w.version)          # "1.6.1"
+print(w.version)          # "1.6.2"
 print(w.is_active())      # True
 
 # Полный статус (JSON)
@@ -445,7 +445,7 @@ Python API использует CLI `warper` как backend. Это означа
 
 ```python
 import warper_api
-print(warper_api.__version__)  # "1.6.1"
+print(warper_api.__version__)  # "1.6.2"
 ```
 
 

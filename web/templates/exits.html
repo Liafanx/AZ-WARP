@@ -4,18 +4,21 @@
 {% block heading %}Дополнительные выходы (Multi-Outbound){% endblock %}
 
 {% block content %}
+{% if status.error %}
+    {% include 'partials/status_error.html' %}
+{% else %}
 
 <!-- ===== Верхняя панель: default-выход и действия ===== -->
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
 
     <!-- Выход по умолчанию -->
     <div class="lg:col-span-2 bg-surface-900/60 border border-emerald-900/40 rounded-xl p-5">
-        <div class="flex items-start justify-between gap-4">
-            <div>
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div class="min-w-0">
                 <div class="text-xs uppercase tracking-wider text-emerald-500/70 font-semibold mb-1">
                     Выход по умолчанию (default)
                 </div>
-                <div class="text-lg font-bold text-emerald-100">
+                <div class="text-lg font-bold text-emerald-100 break-words">
                     {{ status.outbound_label or status.outbound_mode|upper }}
                 </div>
                 <p class="text-xs text-emerald-400/70 mt-1.5">
@@ -24,7 +27,7 @@
                 </p>
             </div>
             <a href="{{ url_for('settings_page') }}"
-               class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded-lg transition flex-shrink-0">
+               class="self-start px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded-lg transition flex-shrink-0">
                 Сменить режим →
             </a>
         </div>
@@ -58,38 +61,40 @@
 
 
 <!-- ===== Модалка: добавить новый выход ===== -->
-<div id="modal-exit-add" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-exit-add" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-labelledby="modal-exit-add-title">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col">
-        <div class="px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between flex-shrink-0">
-            <h3 class="text-lg font-semibold text-emerald-100">Новый дополнительный выход</h3>
-            <button type="button" onclick="closeModal('modal-exit-add')" class="text-emerald-500 hover:text-emerald-300 text-2xl leading-none">&times;</button>
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-xl">
+        <div class="modal-header px-6 py-4 border-b border-emerald-900/40 flex items-center justify-between">
+            <h3 id="modal-exit-add-title" class="text-lg font-semibold text-emerald-100">Новый дополнительный выход</h3>
+            <button type="button" onclick="closeModal('modal-exit-add')" aria-label="Закрыть"
+                    class="icon-btn text-emerald-400 hover:text-emerald-200 text-2xl leading-none rounded-lg">&times;</button>
         </div>
 
         <form id="form-exit-add"
               hx-post="{{ url_for('htmx_exit_add') }}"
               hx-encoding="multipart/form-data"
               hx-swap="none"
-              hx-on::after-request="if(event.detail.successful){closeModal('modal-exit-add'); this.reset(); toggleExitProtoFields('add', 'vless');}"
-              class="p-6 space-y-4 overflow-y-auto scroll-thin">
+              hx-on::after-request="if(warperRequestOk(event)){closeModal('modal-exit-add'); this.reset(); toggleExitProtoFields('add', 'vless');}"
+              class="flex-1 min-h-0 flex flex-col">
 
+            <div class="modal-body p-6 space-y-4 scroll-thin">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">ID выхода <span class="text-red-400">*</span></label>
-                    <input type="text" name="exit_id" required pattern="[a-z0-9][a-z0-9_-]{0,31}"
+                    <label for="add-exit-id" class="block text-xs text-emerald-300 mb-1">ID выхода <span class="text-red-400">*</span></label>
+                    <input type="text" id="add-exit-id" name="exit_id" required pattern="[a-z0-9][a-z0-9_\-]{0,31}"
                            placeholder="slave1, proton, wg_eu"
                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                     <p class="text-[11px] text-emerald-500/60 mt-1">Латиница a-z, 0-9, _ и - (до 32 симв.)</p>
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Отображаемое имя</label>
-                    <input type="text" name="name" placeholder="Опционально (из ссылки/файла)"
+                    <label for="add-exit-name" class="block text-xs text-emerald-300 mb-1">Отображаемое имя</label>
+                    <input type="text" id="add-exit-name" name="name" placeholder="Опционально (из ссылки/файла)"
                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
                 </div>
             </div>
 
             <div>
-                <label class="block text-xs text-emerald-300 mb-1">Протокол</label>
+                <label for="add-exit-protocol" class="block text-xs text-emerald-300 mb-1">Протокол</label>
                 <select name="protocol" id="add-exit-protocol"
                         onchange="toggleExitProtoFields('add', this.value)"
                         class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
@@ -104,34 +109,34 @@
 
             <!-- VLESS / HY2 -->
             <div data-proto-box="add" data-protos="vless hy2" class="space-y-2">
-                <label class="block text-xs text-emerald-300">Share-ссылка (можно из <span class="font-mono">warperslave link</span>)</label>
-                <input type="text" name="link" placeholder="vless://... или hy2://..."
+                <label for="add-exit-link" class="block text-xs text-emerald-300">Share-ссылка (можно из <span class="font-mono">warperslave link</span>)</label>
+                <input type="text" id="add-exit-link" name="link" placeholder="vless://... или hy2://..."
                        class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
             </div>
 
             <!-- Shadowsocks / Slave -->
             <div data-proto-box="add" data-protos="ss" class="hidden space-y-3">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Ссылка ss://</label>
-                    <input type="text" name="ss_link" placeholder="ss://..."
+                    <label for="add-exit-ss-link" class="block text-xs text-emerald-300 mb-1">Ссылка ss://</label>
+                    <input type="text" id="add-exit-ss-link" name="ss_link" placeholder="ss://..." disabled
                            class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                 </div>
                 <div class="text-center text-[11px] text-emerald-500/60">— или введите параметры вручную —</div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input type="text" name="ss_server" placeholder="IP / домен"
+                    <input type="text" name="ss_server" placeholder="IP / домен" aria-label="IP или домен сервера" disabled
                            class="sm:col-span-2 px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
-                    <input type="number" name="ss_port" placeholder="8444" value="8444" min="1" max="65535"
+                    <input type="number" name="ss_port" placeholder="8444" value="8444" min="1" max="65535" aria-label="Порт Shadowsocks" disabled
                            class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                 </div>
-                <input type="password" name="ss_password" placeholder="Ключ Shadowsocks (2022-blake3-aes-128-gcm)"
+                <input type="password" name="ss_password" placeholder="Ключ Shadowsocks (2022-blake3-aes-128-gcm)" aria-label="Ключ Shadowsocks" disabled
                        class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
             </div>
 
             <!-- WireGuard -->
             <div data-proto-box="add" data-protos="wg" class="hidden space-y-3">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Выбрать .conf на сервере</label>
-                    <select name="wg_conf_path"
+                    <label for="add-exit-wg-conf" class="block text-xs text-emerald-300 mb-1">Выбрать .conf на сервере</label>
+                    <select id="add-exit-wg-conf" name="wg_conf_path" disabled
                             class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                         <option value="">— выберите или загрузите файл ниже —</option>
                         {% for cfg in wg_configs %}
@@ -140,8 +145,8 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить новый .conf</label>
-                    <input type="file" name="wg_file" accept=".conf,text/plain"
+                    <label for="add-exit-wg-file" class="block text-xs text-emerald-300 mb-1">Или загрузить новый .conf</label>
+                    <input type="file" id="add-exit-wg-file" name="wg_file" accept=".conf,text/plain" disabled
                            class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
                 </div>
             </div>
@@ -149,8 +154,8 @@
             <!-- OpenVPN -->
             <div data-proto-box="add" data-protos="openvpn" class="hidden space-y-3">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Выбрать .ovpn на сервере</label>
-                    <select name="ovpn_conf_path"
+                    <label for="add-exit-ovpn-conf" class="block text-xs text-emerald-300 mb-1">Выбрать .ovpn на сервере</label>
+                    <select id="add-exit-ovpn-conf" name="ovpn_conf_path" disabled
                             class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                         <option value="">— выберите или загрузите файл ниже —</option>
                         {% for cfg in ovpn_configs %}
@@ -159,14 +164,14 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить новый .ovpn</label>
-                    <input type="file" name="ovpn_file" accept=".ovpn,.conf,text/plain"
+                    <label for="add-exit-ovpn-file" class="block text-xs text-emerald-300 mb-1">Или загрузить новый .ovpn</label>
+                    <input type="file" id="add-exit-ovpn-file" name="ovpn_file" accept=".ovpn,.conf,text/plain" disabled
                            class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input type="text" name="ovpn_username" placeholder="Логин (если auth-user-pass)"
+                    <input type="text" name="ovpn_username" placeholder="Логин (если auth-user-pass)" aria-label="Логин OpenVPN" disabled
                            class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
-                    <input type="password" name="ovpn_password" placeholder="Пароль OpenVPN"
+                    <input type="password" name="ovpn_password" placeholder="Пароль OpenVPN" aria-label="Пароль OpenVPN" disabled
                            class="px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm focus:border-brand-500 focus:outline-none">
                 </div>
             </div>
@@ -174,8 +179,8 @@
             <!-- WARP -->
             <div data-proto-box="add" data-protos="warp" class="hidden space-y-3">
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Источник WARP-ключей</label>
-                    <select name="warp_source"
+                    <label for="add-exit-warp-src" class="block text-xs text-emerald-300 mb-1">Источник WARP-ключей</label>
+                    <select id="add-exit-warp-src" name="warp_source" disabled
                             class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg text-emerald-100 text-sm font-mono focus:border-brand-500 focus:outline-none">
                         <option value="wgcf">wgcf (локальный wgcf-profile.conf)</option>
                         <option value="system">system (AntiZapret warp.conf)</option>
@@ -186,8 +191,8 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs text-emerald-300 mb-1">Или загрузить .conf файл WARP</label>
-                    <input type="file" name="warp_file" accept=".conf,text/plain"
+                    <label for="add-exit-warp-file" class="block text-xs text-emerald-300 mb-1">Или загрузить .conf файл WARP</label>
+                    <input type="file" id="add-exit-warp-file" name="warp_file" accept=".conf,text/plain" disabled
                            class="w-full text-xs text-emerald-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-brand-700/40 file:text-emerald-100 hover:file:bg-brand-700/60">
                 </div>
             </div>
@@ -197,13 +202,13 @@
                 <div class="text-xs font-semibold text-emerald-300">Параметры L3-туннеля (опционально)</div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <div>
-                        <label class="block text-[11px] text-emerald-400/70 mb-1">DNS IPv4</label>
-                        <input type="text" name="dns" placeholder="1.1.1.1"
+                        <label for="add-exit-dns" class="block text-[11px] text-emerald-400/70 mb-1">DNS IPv4</label>
+                        <input type="text" id="add-exit-dns" name="dns" placeholder="1.1.1.1" disabled
                                class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
                     </div>
                     <div>
-                        <label class="block text-[11px] text-emerald-400/70 mb-1">DNS транспорт</label>
-                        <select name="dns_transport"
+                        <label for="add-exit-dns-tr" class="block text-[11px] text-emerald-400/70 mb-1">DNS транспорт</label>
+                        <select id="add-exit-dns-tr" name="dns_transport" disabled
                                 class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs focus:border-brand-500 focus:outline-none">
                             <option value="">Общий ({{ ((status.get('singbox') or {}).get('dns_transport') or 'tcp')|upper }})</option>
                             <option value="tcp">TCP</option>
@@ -211,8 +216,8 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block text-[11px] text-emerald-400/70 mb-1">MTU (1280-1500)</label>
-                        <input type="number" name="mtu" min="1280" max="1500" placeholder="авто"
+                        <label for="add-exit-mtu" class="block text-[11px] text-emerald-400/70 mb-1">MTU (1280-1500)</label>
+                        <input type="number" id="add-exit-mtu" name="mtu" min="1280" max="1500" placeholder="авто" disabled
                                class="w-full px-2.5 py-1.5 bg-surface-900 border border-emerald-900/50 rounded text-emerald-100 text-xs font-mono focus:border-brand-500 focus:outline-none">
                     </div>
                 </div>
@@ -223,8 +228,9 @@
                 <input type="checkbox" name="enabled" value="1" checked class="rounded border-emerald-700 bg-surface-950 text-brand-500">
                 <span>Включить выход сразу после добавления</span>
             </label>
+            </div>
 
-            <div class="flex justify-end gap-2 pt-3 border-t border-emerald-900/40">
+            <div class="modal-footer flex justify-end gap-2 px-6 py-3 border-t border-emerald-900/40 bg-surface-900">
                 <button type="button" onclick="closeModal('modal-exit-add')"
                         class="px-4 py-2 text-sm text-emerald-300 hover:text-emerald-100">Отмена</button>
                 <button type="submit"
@@ -239,10 +245,10 @@
 
 
 <!-- ===== Модалка: маршруты и настройки выбранного выхода ===== -->
-<div id="modal-exit-detail" class="hidden fixed inset-0 z-50 items-center justify-center p-4">
+<div id="modal-exit-detail" class="hidden fixed inset-0 z-50 items-center justify-center p-4" aria-label="Настройки дополнительного выхода">
     <div class="modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
-    <div class="relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col">
-        <div id="exit-detail-body" class="flex-1 overflow-y-auto scroll-thin">
+    <div class="modal-panel relative bg-surface-900 border border-emerald-900/40 rounded-xl shadow-2xl w-full max-w-4xl">
+        <div id="exit-detail-body" class="modal-body scroll-thin">
             <div class="p-8 text-center text-sm text-emerald-400/70">Загрузка...</div>
         </div>
     </div>
@@ -251,6 +257,7 @@
 <script>
     window._currentExitDetailId = null;
     window._currentExitDetailTab = 'domains';
+    window._exitSavedField = null;
 
     function openAddExitModal() {
         const sel = document.getElementById('add-exit-protocol');
@@ -262,17 +269,37 @@
         const boxes = document.querySelectorAll('[data-proto-box="' + prefix + '"]');
         boxes.forEach(function(el) {
             const list = (el.getAttribute('data-protos') || '').split(/\s+/);
-            if (list.indexOf(proto) !== -1) {
-                el.classList.remove('hidden');
-            } else {
-                el.classList.add('hidden');
-            }
+            const visible = list.indexOf(proto) !== -1;
+            el.classList.toggle('hidden', !visible);
+            el.querySelectorAll('input, select, textarea').forEach(function(field) {
+                field.disabled = !visible;
+            });
         });
+    }
+
+    function toggleEditExitSource(exitId, enabled) {
+        const box = document.getElementById('edit-source-fields-' + exitId);
+        if (!box) return;
+        box.classList.toggle('hidden', !enabled);
+        const protoSel = document.getElementById('edit-proto-' + exitId);
+        if (!enabled) {
+            box.querySelectorAll('input, select, textarea').forEach(function(field) {
+                field.disabled = true;
+            });
+        } else {
+            if (protoSel) protoSel.disabled = false;
+            toggleExitProtoFields('edit-' + exitId, protoSel ? protoSel.value : 'vless');
+        }
     }
 
     function openExitDetail(exitId) {
         window._currentExitDetailId = exitId;
         window._currentExitDetailTab = 'domains';
+        window._exitSavedField = null;
+        const body = document.getElementById('exit-detail-body');
+        if (body) {
+            body.innerHTML = '<div class="p-8 text-center text-sm text-emerald-400/70">Загрузка настроек выхода...</div>';
+        }
         openModal('modal-exit-detail');
         htmx.ajax('GET', '/htmx/exits/' + encodeURIComponent(exitId) + '/detail', {
             target: '#exit-detail-body',
@@ -284,6 +311,7 @@
         window._currentExitDetailTab = tabName;
         document.querySelectorAll('[data-exit-tab-btn]').forEach(function(btn) {
             const active = btn.getAttribute('data-exit-tab-btn') === tabName;
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
             btn.classList.toggle('bg-brand-700/30', active);
             btn.classList.toggle('text-emerald-100', active);
             btn.classList.toggle('border-brand-600/50', active);
@@ -300,14 +328,31 @@
         const modal = document.getElementById('modal-exit-detail');
         if (window._currentExitDetailId && modal && !modal.classList.contains('hidden')) {
             const savedTab = window._currentExitDetailTab || 'domains';
+            const savedField = window._exitSavedField;
+            window._exitSavedField = null;
+
+            // Сохраняем несохранённые черновики в текстовых полях до перерисовки карточки
+            const drafts = {};
+            modal.querySelectorAll('textarea[data-draft-key]').forEach(function(ta) {
+                const key = ta.getAttribute('data-draft-key');
+                if (key && key !== savedField && ta.value !== ta.defaultValue) {
+                    drafts[key] = ta.value;
+                }
+            });
+
             htmx.ajax('GET', '/htmx/exits/' + encodeURIComponent(window._currentExitDetailId) + '/detail', {
                 target: '#exit-detail-body',
                 swap: 'innerHTML'
             }).then(function() {
                 switchExitDetailTab(savedTab);
+                Object.keys(drafts).forEach(function(key) {
+                    const ta = modal.querySelector('textarea[data-draft-key="' + key + '"]');
+                    if (ta) ta.value = drafts[key];
+                });
             });
         }
     });
 </script>
 
+{% endif %}
 {% endblock %}

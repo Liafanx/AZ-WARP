@@ -242,7 +242,11 @@ def save_ip_ranges_text(text: str) -> WarperResult:
         if not s or s.startswith("#"):
             continue
 
-        cidr = s if "/" in s else f"{s}/32"
+        # Поддерживаем аннотацию авторезолва: "203.0.113.8/32 #example.com"
+        cidr_part = s.split("#", 1)[0].strip()
+        if not cidr_part:
+            continue
+        cidr = cidr_part if "/" in cidr_part else f"{cidr_part}/32"
         if not _is_valid_cidr_format(cidr):
             invalid.append(s)
         else:

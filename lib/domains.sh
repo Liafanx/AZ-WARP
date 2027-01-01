@@ -33,17 +33,23 @@ extract_user_domains() {
 # и пустыми строками. Исключает только:
 #   - шапку файла (до маркера "# Пользовательские домены:")
 #   - блоки GEMINI/CHATGPT целиком
+# Если маркер "# Пользовательские домены:" отсутствует (например, файл
+# отредактирован вручную), домены не теряются — пропускаются только
+# ведущие строки стандартной шапки (если они есть).
 extract_user_block_raw() {
     local input="$1"
     [ -f "$input" ] || return 0
 
-    awk '
+    local has_marker=0
+    grep -q '^# Пользовательские домены:' "$input" 2>/dev/null && has_marker=1
+
+    awk -v has_marker="$has_marker" '
     BEGIN {
-        skip_header = 1
+        skip_header = has_marker
         in_block = 0
     }
     {
-        # Шапка: пропускаем до маркера "# Пользовательские домены:"
+        # Шапка: пропускаем до маркера "# Пользовательские домены:" (если маркер есть)
         if (skip_header) {
             if ($0 ~ /^# Пользовательские домены:/) {
                 skip_header = 0
@@ -64,6 +70,93 @@ extract_user_block_raw() {
         print
     }
     ' "$input" | _trim_trailing_blank_lines
+}
+
+# Удаляет домен ТОЛЬКО из пользовательского блока domains.txt,
+# не затрагивая встроенные блоки GEMINI/CHATGPT.
+# Возвращает 0 если домен найден и удалён, 1 если не найден.
+remove_user_domain() {
+    local raw="$1"
+    local domain
+    domain=$(validate_domain "$raw" 2>/dev/null) || return 1
+    [ -f "$MASTER_FILE" ] || return 1
+
+    local existing
+    existing=$(extract_user_domains "$MASTER_FILE")
+    grep -qxF "$domain" <<< "$existing" || return 1
+
+    local tmp
+    tmp=$(mktemp)
+    awk -v target="$domain" '
+    BEGIN { in_block = 0; removed = 0 }
+    /^# --- [A-Z0-9_]+ ---$/ { in_block = 1; print; next }
+    /^# --- END [A-Z0-9_]+ ---$/ { in_block = 0; print; next }
+    {
+        if (!in_block) {
+            s = $0
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+            sub(/\.$/, "", s)
+            if (tolower(s) == target) {
+                removed = 1
+                next
+            }
+        }
+        print
+    }
+    END { exit (removed ? 0 : 1) }
+    ' "$MASTER_FILE" > "$tmp" || { rm -f "$tmp"; return 1; }
+
+    mv "$tmp" "$MASTER_FILE"
+    rebuild_master_file
+    return 0
+}
+
+# Проверяет черновик domains.txt перед сохранением (используется TUI-редактором).
+# Не изменяет исходный файл; при ошибке печатает номера некорректных строк.
+validate_master_edit() {
+    local file="$1"
+    [ -f "$file" ] || { echo -e "${RED}Файл не найден: $file${NC}" >&2; return 1; }
+
+    local lineno=0 errors=0 in_block="" line trimmed
+    while IFS= read -r line || [ -n "$line" ]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        [ -z "$trimmed" ] && continue
+
+        if [[ "$trimmed" =~ ^#\ ---\ ([A-Z0-9_]+)\ ---$ ]]; then
+            local bname="${BASH_REMATCH[1]}"
+            if [ -n "$in_block" ]; then
+                echo -e "${RED}Строка ${lineno}: незакрытый блок ${in_block} перед ${bname}${NC}" >&2
+                errors=$((errors + 1))
+            fi
+            in_block="$bname"
+            continue
+        fi
+        if [[ "$trimmed" =~ ^#\ ---\ END\ ([A-Z0-9_]+)\ ---$ ]]; then
+            local ename="${BASH_REMATCH[1]}"
+            if [ "$in_block" != "$ename" ]; then
+                echo -e "${RED}Строка ${lineno}: лишний или несовпадающий маркер END ${ename}${NC}" >&2
+                errors=$((errors + 1))
+            fi
+            in_block=""
+            continue
+        fi
+        [[ "$trimmed" == \#* ]] && continue
+
+        if ! validate_domain "$trimmed" >/dev/null 2>&1; then
+            echo -e "${RED}Строка ${lineno}: некорректный домен «${trimmed}»${NC}" >&2
+            errors=$((errors + 1))
+        fi
+    done < "$file"
+
+    if [ -n "$in_block" ]; then
+        echo -e "${RED}Незакрытый встроенный блок: ${in_block} (нет # --- END ${in_block} ---)${NC}" >&2
+        errors=$((errors + 1))
+    fi
+
+    [ "$errors" -eq 0 ]
 }
 
 # Убирает хвостовые пустые строки из stdin

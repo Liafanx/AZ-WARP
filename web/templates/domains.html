@@ -73,12 +73,12 @@
 <!-- ===== Редактор пользовательских доменов ===== -->
 <div class="bg-surface-900/60 border border-emerald-900/40 rounded-xl overflow-hidden mb-6">
 
-    <div class="px-5 py-3 border-b border-emerald-900/40 flex items-center justify-between">
-        <div>
-            <h3 class="text-sm font-semibold text-emerald-200">Пользовательские домены</h3>
+    <div class="px-5 py-3 border-b border-emerald-900/40 flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+            <label for="domains-textarea" class="block text-sm font-semibold text-emerald-200">Пользовательские домены</label>
             <p class="text-xs text-emerald-500/60 mt-0.5">Один домен на строку. Блоки Gemini/ChatGPT редактируются через кнопки выше.</p>
         </div>
-        <div class="flex gap-2">
+        <div class="flex gap-2 flex-shrink-0">
             <button type="button"
                     onclick="reloadTextarea('domains-textarea', '{{ url_for('htmx_domains_file_content') }}')"
                     class="px-3 py-1.5 text-xs bg-surface-950 hover:bg-emerald-900/30 border border-emerald-900/40 text-emerald-300 rounded transition flex items-center gap-1.5">
@@ -95,19 +95,20 @@
                   name="content"
                   rows="20"
                   spellcheck="false"
+                  data-guard-empty="1"
                   data-load-from="{{ url_for('htmx_domains_file_content') }}"
                   class="w-full px-3 py-2 bg-surface-950 border border-emerald-900/50 rounded-lg
                          text-emerald-100 placeholder-emerald-700 text-sm font-mono
                          focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none resize-y"
                   placeholder="# Можно добавлять комментарии&#10;example.com&#10;openai.com&#10;&#10;# Категория: соцсети&#10;facebook.com"></textarea>
 
-    <div class="flex justify-between items-center mt-3">
+    <div class="flex flex-wrap justify-between items-center gap-3 mt-3">
             <p class="text-xs text-emerald-500/60">
                 Один домен на строку. Комментарии (<code class="text-emerald-400">#&nbsp;...</code>) и пустые строки сохраняются.
                 Блоки Gemini/ChatGPT редактируются через кнопки выше.
             </p>
         <button type="submit"
-                class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2">
+                class="px-4 py-2 bg-brand-700 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition flex items-center gap-2 disabled:opacity-50">
             <span class="htmx-indicator inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
             💾 Сохранить и применить
         </button>
@@ -117,7 +118,7 @@
 
 <!-- Скрытый запрос для статусов Gemini/ChatGPT -->
 <div hx-get="{{ url_for('htmx_domains_list') }}"
-     hx-trigger="load"
+     hx-trigger="load, refreshDomains from:body"
      hx-target="#hidden-status-loader"
      hx-swap="innerHTML"
      style="display:none">

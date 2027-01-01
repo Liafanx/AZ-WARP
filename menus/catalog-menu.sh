@@ -12,8 +12,12 @@ catalog_menu() {
         echo -e "${CYAN}================================================${NC}"
 
         local installed
-        installed=$(catalog_list_installed 2>/dev/null | grep -c '' || echo 0)
-        echo -e " ${CYAN}Установлено каталогов:${NC} $installed"
+        installed=$(catalog_list_installed 2>/dev/null | awk 'NF{c++} END{print c+0}')
+        if [ "$installed" -eq 0 ]; then
+            echo -e " ${CYAN}Установлено каталогов:${NC} 0 ${YELLOW}(нажмите 1 для поиска или 3 для установки)${NC}"
+        else
+            echo -e " ${CYAN}Установлено каталогов:${NC} $installed"
+        fi
         echo -e "${CYAN}------------------------------------------------${NC}"
         echo -e " ${GREEN}1.${NC} 🔍 Поиск категорий"
         echo -e " ${CYAN}2.${NC} 👁  Предпросмотр категории"
@@ -47,7 +51,7 @@ catalog_menu() {
                 read -r -e -p "Имя категории: " name
                 [ -z "$name" ] && continue
                 echo ""
-                catalog_add "$name"
+                catalog_add "$name" || echo -e "${RED}Не удалось установить категорию '$name'.${NC}"
                 read -r -p "Нажмите Enter..."
                 ;;
             4)
@@ -55,14 +59,14 @@ catalog_menu() {
                 [ -z "$name" ] && continue
                 if prompt_confirm; then
                     echo ""
-                    catalog_remove "$name"
+                    catalog_remove "$name" || echo -e "${RED}Не удалось удалить категорию '$name'.${NC}"
                 fi
                 read -r -p "Нажмите Enter..."
                 ;;
             5)
                 read -r -e -p "Имя категории (Enter — все): " name
                 echo ""
-                catalog_update_installed "$name"
+                catalog_update_installed "$name" || echo -e "${RED}Обновление завершилось с ошибками.${NC}"
                 read -r -p "Нажмите Enter..."
                 ;;
             6)
