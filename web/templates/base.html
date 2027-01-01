@@ -16,8 +16,8 @@
         }
     </script>
     <!-- Наши скрипты (с конфигом Tailwind — без defer, чтобы tailwind.config применился синхронно) -->
-    <script src="{{ url_for('static', filename='app.js') }}"></script>
-    <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+    <script src="{{ url_for('static', filename='app.js', v=asset_version) }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=asset_version) }}">
     <style>
         body {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -148,7 +148,7 @@
 
 <!-- Toast-контейнер -->
 
-<div id="toast-container" aria-live="polite" aria-relevant="additions" class="fixed top-4 left-4 right-4 sm:left-auto z-50 flex flex-col items-end gap-2 pointer-events-auto"></div>
+<div id="toast-container" aria-live="polite" aria-relevant="additions" class="fixed top-4 left-4 right-4 sm:left-auto z-[100] flex flex-col items-end gap-2 pointer-events-none"></div>
 
 {% else %}
     {# Гость — без layout, только контент #}

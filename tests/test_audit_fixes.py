@@ -100,7 +100,7 @@ OUTBOUND_PARSER="{REPO_ROOT}/lib/outbound-parse.py"
 CONFIG_BUILDER="{REPO_ROOT}/lib/config-build.py"
 CATALOG_DB="$WARPER_DIR/catalog.json"
 CATALOG_CACHE="$WARPER_DIR/catalog-cache.json"
-LOCAL_VER="1.6.3"
+LOCAL_VER="1.6.4"
 SUBNET="10.224.0.0/16"
 TUN_IP="10.224.0.1/16"
 DNS_TRANSPORT="tcp"
@@ -453,23 +453,33 @@ status_cmd
         self.assertNotIn("app.js') }}\" defer", base_html)
         self.assertIn("app.css", base_html)
 
+        app_css = (WEB_ROOT / "static" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("z-index: 100", app_css)
+        self.assertIn('z-[100]', base_html)
+
         app_js = (WEB_ROOT / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("function warperRequestOk", app_js)
         self.assertEqual(app_js.count("addEventListener('DOMContentLoaded', initEventHandlers)"), 1)
         self.assertIn("shell.inert", app_js)
-        self.assertIn("document.body.appendChild(modal)", app_js)
+        self.assertIn("insertBefore(modal, toastContainer)", app_js)
         self.assertIn("modalInsideShell", app_js)
 
         # Runtime Node.js verification that opening a modal inside .app-shell
-        # teleports it to document.body so shell.inert ONLY locks background, never the modal!
+        # teleports it to document.body BEFORE #toast-container so shell.inert
+        # ONLY locks background and toasts always stay above open modals!
         if shutil.which("node"):
             js_test = r"""
 const fs = require('fs');
 const vm = require('vm');
 function mkEl(id, tag, cls) {
-    return {
+    const el = {
         id: id || '', tagName: tag || 'DIV', children: [], parentElement: null,
         inert: false, attrs: {}, style: {},
+        get nextElementSibling() {
+            if (!this.parentElement) return null;
+            const i = this.parentElement.children.indexOf(this);
+            return (i >= 0 && i + 1 < this.parentElement.children.length) ? this.parentElement.children[i + 1] : null;
+        },
         classList: {
             set: new Set((cls || '').split(/\s+/).filter(Boolean)),
             add(c){ this.set.add(c); }, remove(c){ this.set.delete(c); },
@@ -479,6 +489,13 @@ function mkEl(id, tag, cls) {
         appendChild(ch){
             if(ch.parentElement){ ch.parentElement.children = ch.parentElement.children.filter(x => x !== ch); }
             ch.parentElement = this; this.children.push(ch); return ch;
+        },
+        insertBefore(ch, ref){
+            if(ch.parentElement){ ch.parentElement.children = ch.parentElement.children.filter(x => x !== ch); }
+            ch.parentElement = this;
+            const idx = this.children.indexOf(ref);
+            if(idx === -1) this.children.push(ch); else this.children.splice(idx, 0, ch);
+            return ch;
         },
         contains(target){
             let cur = target;
@@ -490,11 +507,14 @@ function mkEl(id, tag, cls) {
         hasAttribute(k){ return k in this.attrs; },
         addEventListener(){}, querySelectorAll(){ return []; }, querySelector(){ return null; }, focus(){}
     };
+    return el;
 }
 const body = mkEl('', 'BODY');
 const shell = mkEl('', 'DIV', 'app-shell');
 const modal = mkEl('modal-exit-detail', 'DIV', 'hidden');
+const toastContainer = mkEl('toast-container', 'DIV', 'fixed z-[100]');
 body.appendChild(shell);
+body.appendChild(toastContainer);
 shell.appendChild(modal);
 
 const ctx = {
@@ -504,7 +524,11 @@ const ctx = {
     window: { innerWidth: 1280, location: { reload(){}, href: '' } },
     document: {
         readyState: 'complete', body, activeElement: null,
-        getElementById(id){ return id === 'modal-exit-detail' ? modal : null; },
+        getElementById(id){
+            if (id === 'modal-exit-detail') return modal;
+            if (id === 'toast-container') return toastContainer;
+            return null;
+        },
         querySelector(sel){ return sel === '.app-shell' ? shell : null; },
         querySelectorAll(){ return []; },
         addEventListener(){}, contains(){ return false; }
@@ -516,6 +540,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
 ctx.openModal('modal-exit-detail');
 if (modal.parentElement !== body) throw new Error('modal was not teleported to body');
 if (shell.contains(modal)) throw new Error('modal is still inside inert .app-shell!');
+if (body.children.indexOf(modal) > body.children.indexOf(toastContainer)) throw new Error('modal painted after toast-container!');
 if (shell.inert !== true) throw new Error('background .app-shell should be inert');
 if (modal.inert !== false) throw new Error('modal itself must NOT be inert!');
 ctx.closeModal('modal-exit-detail');
@@ -578,8 +603,8 @@ console.log('MODAL_PORTAL_OK');
         web_app_mod.app.config["SESSION_COOKIE_SECURE"] = False
 
         partial_status = {
-            "version": "1.6.3",
-            "remote_version": "1.6.3",
+            "version": "1.6.4",
+            "remote_version": "1.6.4",
             "update_available": False,
             "outbound_mode": "slave",
             "outbound_label": "Slave (203.0.113.10:8444)",
